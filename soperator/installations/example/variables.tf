@@ -31,7 +31,7 @@ variable "iam_project_id" {
     error_message = "ID of the IAM project must start with `project-`."
   }
 }
-data "nebius_iam_v1_project" "this" {
+data "nebius_iam_v2_project" "this" {
   id = var.iam_project_id
 }
 
@@ -46,7 +46,7 @@ variable "iam_tenant_id" {
   }
 }
 
-data "nebius_iam_v1_tenant" "this" {
+data "nebius_iam_v2_tenant" "this" {
   id = var.iam_tenant_id
 }
 

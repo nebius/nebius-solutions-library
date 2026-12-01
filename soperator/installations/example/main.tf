@@ -137,7 +137,7 @@ module "filestore" {
     terraform_data.check_variables,
   ]
 
-  iam_project_id = data.nebius_iam_v1_project.this.id
+  iam_project_id = data.nebius_iam_v2_project.this.id
 
   k8s_cluster_name = local.k8s_cluster_name
 
@@ -201,7 +201,7 @@ module "nfs-server" {
 
   source = "../../../modules/nfs-server"
 
-  parent_id = data.nebius_iam_v1_project.this.id
+  parent_id = data.nebius_iam_v2_project.this.id
   subnet_id = data.nebius_vpc_v1_subnet.this.id
 
   platform      = var.nfs.resource.platform
@@ -264,7 +264,7 @@ module "k8s" {
 
   source = "../../modules/k8s"
 
-  iam_project_id  = data.nebius_iam_v1_project.this.id
+  iam_project_id  = data.nebius_iam_v2_project.this.id
   vpc_subnet_id   = data.nebius_vpc_v1_subnet.this.id
   login_public_ip = var.slurm_login_public_ip
 
@@ -332,7 +332,7 @@ module "nvidia_operator_network" {
   source = "../../../modules/network-operator"
 
   cluster_id = module.k8s.cluster_id
-  parent_id  = data.nebius_iam_v1_project.this.id
+  parent_id  = data.nebius_iam_v2_project.this.id
 
   providers = {
     nebius = nebius
@@ -349,7 +349,7 @@ module "nvidia_operator_gpu" {
   source = "../../../modules/gpu-operator"
 
   cluster_id = module.k8s.cluster_id
-  parent_id  = data.nebius_iam_v1_project.this.id
+  parent_id  = data.nebius_iam_v2_project.this.id
 
   enable_dcgm_exporter        = var.dcgm_job_mapping_enabled == false && var.telemetry_enabled
   enable_dcgm_service_monitor = var.dcgm_job_mapping_enabled == false && var.telemetry_enabled
