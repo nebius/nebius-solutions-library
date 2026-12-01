@@ -5,7 +5,7 @@ mock_provider "local" {}
 variables {
   name                       = "login-storage-test"
   cluster_name               = "login-storage-test"
-  operator_version           = "5.0.0"
+  operator_version           = "5.1.0"
   iam_tenant_id              = "tenant-test"
   iam_project_id             = "project-test"
   k8s_cluster_context        = "test-context"
@@ -40,17 +40,12 @@ run "disabled_by_default" {
   }
 
   assert {
-    condition     = !can(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.overrideValues.slurmNodes.login.docker)
+    condition     = !can(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.values.slurmNodes.login.docker)
     error_message = "Login Docker must remain disabled without an image disk."
   }
 
   assert {
-    condition     = !can(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.overrideValues.pamSlurmAdopt)
-    error_message = "PAM adoption must remain disabled by default."
-  }
-
-  assert {
-    condition     = yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.overrideValues.slurmNodes.login.userIsolation.enabled
+    condition     = yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.values.slurmNodes.login.userIsolation.enabled
     error_message = "User isolation must preserve the chart's enabled default independently of Docker."
   }
 }
@@ -67,11 +62,6 @@ run "enabled_with_configurable_pvc" {
         storage_class_name = "compute-csi-network-ssd-io-m3-xfs"
       }
     }
-    pam_slurm_adopt = {
-      enabled       = true
-      exempt_users  = ["bob", "dockeruser"]
-      exempt_groups = ["operators"]
-    }
   }
 
   plan_options {
@@ -80,15 +70,15 @@ run "enabled_with_configurable_pvc" {
 
   assert {
     condition = (
-      yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.overrideValues.slurmNodes.login.docker.enabled &&
-      yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).customConfigmaps.overrideValues.docker.enabled
+      yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.values.slurmNodes.login.docker.enabled &&
+      yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).customConfigmaps.values.docker.enabled
     )
     error_message = "Login-only Docker must enable both the login daemon and shared jail Docker support."
   }
 
   assert {
     condition = one([
-      for mount in yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.overrideValues.slurmNodes.login.volumes.jailSubMounts : mount
+      for mount in yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.values.slurmNodes.login.volumes.jailSubMounts : mount
       if mount.name == "login-image-storage"
       ]) == {
       name      = "login-image-storage"
@@ -100,15 +90,6 @@ run "enabled_with_configurable_pvc" {
       }
     }
     error_message = "Each login pod must get a PVC template with the requested size and storage class."
-  }
-
-  assert {
-    condition = yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.overrideValues.pamSlurmAdopt == {
-      enabled      = true
-      exemptUsers  = ["bob", "dockeruser"]
-      exemptGroups = ["operators"]
-    }
-    error_message = "PAM adoption and SSH exemptions must be rendered with login Docker."
   }
 }
 
@@ -124,7 +105,7 @@ run "isolation_can_be_disabled_without_docker" {
   }
 
   assert {
-    condition     = !yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.overrideValues.slurmNodes.login.userIsolation.enabled
+    condition     = !yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).slurmCluster.values.slurmNodes.login.userIsolation.enabled
     error_message = "The independent user-isolation setting must be rendered."
   }
 }
