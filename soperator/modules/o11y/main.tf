@@ -36,8 +36,8 @@ O11Y_PROJECT_NAME="${self.triggers_replace.o11y_resources_name}-${self.triggers_
 
 # Creating new project for cluster logs
 echo "Creating new project for cluster logs in ${self.triggers_replace.region}..."
-nebius iam project create --parent-id ${self.triggers_replace.o11y_iam_tenant_id} --name "$O11Y_PROJECT_NAME" --region ${self.triggers_replace.region} --labels original-project-id=${self.triggers_replace.iam_project_id},company-name=${self.triggers_replace.company_name} || true
-output=$(nebius iam project get-by-name --parent-id ${self.triggers_replace.o11y_iam_tenant_id} --name "$O11Y_PROJECT_NAME" --format json)
+nebius iam v2 project create --parent-id ${self.triggers_replace.o11y_iam_tenant_id} --name "$O11Y_PROJECT_NAME" --region ${self.triggers_replace.region} --labels original-project-id=${self.triggers_replace.iam_project_id},company-name=${self.triggers_replace.company_name} || true
+output=$(nebius iam v2 project get-by-name --parent-id ${self.triggers_replace.o11y_iam_tenant_id} --name "$O11Y_PROJECT_NAME" --format json)
 status=$?
 if [ $status -ne 0 ]; then
     echo "Failed to get project"
@@ -51,7 +51,7 @@ PROJECT_REGION=$(echo "$output" | jq -r '.spec.region // ""')
 if [ "$PROJECT_REGION" != "${self.triggers_replace.region}" ]; then
   if [ "${var.allow_o11y_region_migration}" = "true" ]; then
     echo "Updating project region from '$PROJECT_REGION' to '${self.triggers_replace.region}'..."
-    nebius iam project update --id "$PROJECT_ID" --region ${self.triggers_replace.region}
+    nebius iam v2 project update --id "$PROJECT_ID" --region ${self.triggers_replace.region}
   else
     echo "Existing o11y logs project $PROJECT_ID is in region '$PROJECT_REGION', expected '${self.triggers_replace.region}'. Set allow_o11y_region_migration=true to update it explicitly."
   fi
@@ -157,7 +157,7 @@ O11Y_PROJECT_NAME="${try(
     self.triggers_replace.o11y_resources_name
 )}"
 
-output=$(nebius iam project get-by-name --name "$O11Y_PROJECT_NAME" --parent-id "${self.triggers_replace.o11y_iam_tenant_id}" --format json)
+output=$(nebius iam v2 project get-by-name --name "$O11Y_PROJECT_NAME" --parent-id "${self.triggers_replace.o11y_iam_tenant_id}" --format json)
 status=$?
 if [ $status -ne 0 ]; then
     echo "Failed to get project"
@@ -221,7 +221,7 @@ NEBIUS_IAM_TOKEN=$(nebius --profile ${self.triggers_replace.o11y_profile} iam ge
 export NEBIUS_IAM_TOKEN
 O11Y_PROJECT_NAME="${self.triggers_replace.o11y_resources_name}-${self.triggers_replace.region}"
 
-PROJECT_ID=$(nebius iam project get-by-name --parent-id ${self.triggers_replace.o11y_iam_tenant_id} --name "$O11Y_PROJECT_NAME" --format json | jq -er '.metadata.id | strings | select(length > 0)')
+PROJECT_ID=$(nebius iam v2 project get-by-name --parent-id ${self.triggers_replace.o11y_iam_tenant_id} --name "$O11Y_PROJECT_NAME" --format json | jq -er '.metadata.id | strings | select(length > 0)')
 
 export NEBIUS_IAM_TOKEN=$NEBIUS_IAM_TOKEN_BKP
 
