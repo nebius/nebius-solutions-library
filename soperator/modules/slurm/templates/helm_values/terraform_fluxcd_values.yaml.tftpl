@@ -69,7 +69,6 @@ resources:
           %{~ if mariadb_operator_version != "" ~}
           version: ${mariadb_operator_version}
           %{~ endif ~}
-          values: null
 
         observability:
           enabled: ${telemetry_enabled}
