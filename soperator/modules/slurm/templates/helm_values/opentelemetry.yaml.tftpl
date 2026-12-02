@@ -3,6 +3,7 @@ enabled: ${enabled}
 ${name}:
 %{ if name == "jailLogs" ~}
   enabled: true
+  region: ${jsonencode(region)}
 %{ endif ~}
 %{ if name == "events" ~}
   interval: 5m
@@ -128,6 +129,5 @@ ${name}:
               error_mode: ignore
               statements:
                 - ${jsonencode(format("set(attributes[\"cluster\"], %s)", jsonencode(cluster_name)))}
-                - ${jsonencode(format("set(resource.attributes[\"region\"], %s)", jsonencode(region)))}
 %{ endif ~}
 %{ endfor ~}

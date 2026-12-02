@@ -36,6 +36,7 @@ run "public_logs_keep_local_delivery_and_cloud_batch_limit" {
   command = plan
 
   variables {
+    region                                    = "eu-west1"
     public_o11y_enabled                       = true
     opentelemetry_batch                       = { send_batch_size = 2500 }
     opentelemetry_sending_queue               = { size = 50, num_consumers = 3 }
@@ -70,6 +71,11 @@ run "public_logs_keep_local_delivery_and_cloud_batch_limit" {
       yamldecode(local.otel_collectors_yaml).jailLogs.values.config.receivers[receiver].delete_after_read_min_age == "9h"
     ])
     error_message = "Both jail receivers must read the whole file before deleting it after the requested retention period."
+  }
+
+  assert {
+    condition     = yamldecode(local.otel_collectors_yaml).jailLogs.region == "eu-west1"
+    error_message = "Jail logs must use the cluster region."
   }
 }
 
