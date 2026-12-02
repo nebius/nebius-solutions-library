@@ -155,9 +155,29 @@ locals {
       threads_per_core  = 2
       cpus              = 192
     }
+    g-4gpu-112vcpu-800gb = {
+      boards            = 1
+      sockets_per_board = 2
+      cores_per_socket  = 56
+      threads_per_core  = 1
+      cpus              = 112
+    }
+  }
+
+  # Grace has one thread per core. Do not reuse the x86 SMT topologies for
+  # presets with the same vCPU/memory name.
+  cpu_topologies_g1 = {
+    for vcpus in [2, 4, 8, 16, 32, 56, 112] : "${vcpus}vcpu-${vcpus * 6}gb" => {
+      boards            = 1
+      sockets_per_board = vcpus == 112 ? 2 : 1
+      cores_per_socket  = vcpus == 112 ? 56 : vcpus
+      threads_per_core  = 1
+      cpus              = vcpus
+    }
   }
 
   cpu_topologies_by_platforms = tomap({
+    (local.platforms.cpu-g1) = tomap(local.cpu_topologies_g1)
     (local.platforms.cpu-e2) = tomap({
       (local.presets.p-2c-8g)    = local.cpu_topologies.c-2vcpu-8gb
       (local.presets.p-4c-16g)   = local.cpu_topologies.c-4vcpu-16gb
@@ -208,6 +228,10 @@ locals {
     (local.platforms.gpu-b300-sxm) = tomap({
       (local.presets.p-1g-24c-346g)   = local.cpu_topologies.g-1gpu-24vcpu-346gb
       (local.presets.p-8g-192c-2768g) = local.cpu_topologies.g-8gpu-192vcpu-2768gb
+    })
+
+    (local.platforms.gpu-gb300) = tomap({
+      (local.presets.p-4gpu-112vcpu-800g) = local.cpu_topologies.g-4gpu-112vcpu-800gb
     })
   })
 }

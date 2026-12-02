@@ -1,7 +1,7 @@
 ssh_user_name = "ubuntu"
 ssh_public_key = {
   key = "<replace with public key>"
-  }
+}
 
 tailscale = {
   instance_count            = 1

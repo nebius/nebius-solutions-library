@@ -36,18 +36,17 @@ resource "terraform_data" "wait_for_slurm_cluster_available" {
 
   provisioner "local-exec" {
     interpreter = ["/bin/bash", "-c"]
-    command = join(
-      " ",
-      [
-        "kubectl", "wait",
-        "--for=jsonpath='{.status.phase}'=Available",
-        "--timeout", "1h",
-        "--context", var.k8s_cluster_context,
-        "-n", var.name,
-        "slurmcluster.slurm.nebius.ai/${var.name}"
-      ]
-    )
+    environment = {
+      K8S_CLUSTER_CONTEXT     = var.k8s_cluster_context
+      SLURM_CLUSTER_NAME      = var.name
+      SLURM_CLUSTER_NAMESPACE = var.name
+    }
+    command = "/bin/bash ${path.module}/scripts/wait_for_slurm_cluster_available.sh"
   }
+}
+
+locals {
+  prometheus_crds_enabled = var.telemetry_enabled && var.prometheus_crds_enabled
 }
 
 resource "helm_release" "soperator_fluxcd_cm" {
@@ -58,7 +57,11 @@ resource "helm_release" "soperator_fluxcd_cm" {
   namespace  = var.flux_namespace
 
   values = [templatefile("${path.module}/templates/helm_values/terraform_fluxcd_values.yaml.tftpl", {
-    soperator_active_checks_override_block = indent(14, local.soperator_activechecks_override_yaml)
+    soperator_active_checks_override_block    = indent(14, local.soperator_activechecks_override_yaml)
+    soperator_active_checks_on_worker_nodes   = local.active_checks_on_worker_nodes
+    soperator_active_checks_gpus_per_node     = local.soperator_active_checks_gpus_per_node
+    soperator_checks_extensive_check_enabled  = !local.gb300_enabled
+    soperator_checks_node_replacement_enabled = !local.gb300_enabled
 
     telemetry_enabled  = var.telemetry_enabled
     accounting_enabled = var.accounting_enabled
@@ -69,46 +72,66 @@ resource "helm_release" "soperator_fluxcd_cm" {
     backups_enabled = var.backups_enabled
     backups_config  = var.backups_enabled ? var.backups_config : null
 
-    soperator_helm_repo      = local.helm.repository.slurm
-    soperator_helm_repo_nfs  = var.nfs_in_k8s.use_stable_repo ? local.helm.repository.slurm_stable : local.helm.repository.slurm
-    soperator_image_repo     = local.image.repository
-    soperator_image_repo_nfs = var.nfs_in_k8s.use_stable_repo ? local.image.repository_stable : local.image.repository
+    soperator_helm_repo  = local.helm.repository.slurm
+    soperator_image_repo = local.image.repository
 
-    dcgm_job_mapping_enabled = var.dcgm_job_mapping_enabled
+    # The custom kruise chart is only published to the stable repo.
+    kruise_helm_repo = local.helm.repository.slurm_stable
+
+    dcgm_exporter_enabled          = var.dcgm_exporter_enabled
+    enroot_direct_squashfs_enabled = var.enroot_direct_squashfs_enabled
+    # The shared jail must retain dockerd when either login or workers use Docker.
+    docker_enabled               = var.login_image_storage.enabled || anytrue([for nodeset in var.worker_nodesets : nodeset.node_local_image_storage.enabled])
+    login_docker_enabled         = var.login_image_storage.enabled
+    login_image_storage          = var.login_image_storage
+    login_user_isolation_enabled = var.login_user_isolation_enabled
+    pam_slurm_adopt              = var.pam_slurm_adopt
 
     tailscale_enabled       = var.tailscale_enabled
-    apparmor_enabled        = var.use_default_apparmor_profile
+    apparmor_profile        = local.apparmor_profile
     enable_soperator_checks = var.enable_soperator_checks
 
-    operator_version                   = var.operator_version
-    cert_manager_version               = var.cert_manager_version
-    k8up_version                       = var.k8up_version
-    mariadb_operator_version           = var.mariadb_operator_version
-    opentelemetry_collector_version    = var.opentelemetry_collector_version
-    prometheus_crds_version            = var.prometheus_crds_version
-    security_profiles_operator_version = var.security_profiles_operator_version
-    vmstack_version                    = var.vmstack_version
-    vmstack_crds_version               = var.vmstack_crds_version
-    vmlogs_version                     = var.vmlogs_version
-    dcgm_job_map_dir                   = var.dcgm_job_map_dir
-    notifier                           = var.soperator_notifier
+    operator_version         = var.operator_version
+    cert_manager_version     = var.cert_manager_version
+    k8up_version             = var.k8up_version
+    mariadb_operator_version = var.mariadb_operator_version
+    otel_collectors_yaml     = local.otel_collectors_yaml
+    prometheus_crds_enabled  = local.prometheus_crds_enabled
+    prometheus_crds_version  = var.prometheus_crds_version
+    vmstack_version          = var.vmstack_version
+    vmstack_crds_version     = var.vmstack_crds_version
+    vmlogs_version           = var.vmlogs_version
+    notifier                 = var.soperator_notifier
+    nccl_inspector_profiling = var.nccl_inspector_profiling
 
-    name                = var.name
-    cluster_name        = var.cluster_name
-    region              = var.region
-    public_o11y_enabled = var.public_o11y_enabled
-    has_local_nvme      = anytrue([for nodeset in var.worker_nodesets : try(nodeset.local_nvme.enabled, false)])
-    metrics_collector   = local.metrics_collector
-    create_pvcs         = var.create_pvcs
+    nccl_profiles = templatefile("${path.module}/templates/helm_values/nccl_profiles.yaml.tftpl", {
+      pod_monitor       = local.prometheus_crds_enabled
+      profiling         = var.nccl_inspector_profiling
+      delete_after_read = var.opentelemetry_delete_jail_logs_after_read
+      queue             = local.otel_local_queue
+      resources         = local.selected_preset.nccl_profiles_collector
+      gomaxprocs        = local.otel_gomaxprocs.nccl_profiles_collector
+    })
+
+    name                    = var.name
+    cluster_name            = var.cluster_name
+    region                  = var.region
+    public_o11y_enabled     = var.public_o11y_enabled
+    tsa_token_writer_source = local.public_o11y_tsa_token_writer_source
+    has_local_nvme          = anytrue([for nodeset in var.worker_nodesets : try(nodeset.local_nvme.enabled, false)])
+    has_nccl_network_vars   = length(local.worker_nccl_network_vars) > 0
+    metrics_collector       = local.metrics_collector
+    create_pvcs             = var.create_pvcs
 
     slurm_cluster_storage = {
       scheduling = local.node_filters
 
       volume = {
-        controller_spool = {
-          size   = "${var.filestores.controller_spool.size_gibibytes}Gi"
-          device = var.filestores.controller_spool.device
-        }
+        controller_spool = var.filestores.controller_spool != null ? {
+          enabled = true
+          size    = "${var.filestores.controller_spool.size_gibibytes}Gi"
+          device  = var.filestores.controller_spool.device
+        } : { enabled = false }
         jail = {
           size   = "${var.filestores.jail.size_gibibytes}Gi"
           device = var.filestores.jail.device
@@ -118,7 +141,7 @@ resource "helm_release" "soperator_fluxcd_cm" {
           size   = "${submount.size_gibibytes}Gi"
           device = submount.device
         }]
-        accounting = var.accounting_enabled ? {
+        accounting = var.accounting_enabled && var.filestores.accounting != null ? {
           enabled = true
           size    = "${var.filestores.accounting.size_gibibytes}Gi"
           device  = var.filestores.accounting.device
@@ -129,9 +152,15 @@ resource "helm_release" "soperator_fluxcd_cm" {
     slurm_cluster = {
       maintenance = var.maintenance
 
+      custom_slurm_config = local.custom_slurm_config_lines
+
       partition_configuration = {
         slurm_config_type = var.slurm_partition_config_type
         slurm_raw_config  = var.slurm_partition_raw_config
+      }
+
+      topology = {
+        topologies = var.topology.topologies
       }
 
       use_preinstalled_gpu_drivers = var.use_preinstalled_gpu_drivers
@@ -142,8 +171,11 @@ resource "helm_release" "soperator_fluxcd_cm" {
       k8s_node_filters               = local.node_filters
       maintenance_ignore_node_labels = local.maintenance_ignore_node_labels
 
-      node_local_jail_submounts = var.node_local_jail_submounts
-      node_local_image_storage  = var.node_local_image_storage
+      # The recipe selects a target matching the shared jail architecture.
+      # Keep historical placement for module callers without an explicit target.
+      populate_jail = {
+        k8s_node_filter_name = coalesce(var.populate_jail_node_filter_name, var.login_on_worker_nodes ? local.node_filters.worker.name : local.node_filters.system.name)
+      }
 
       jail_submounts = [for submount in var.filestores.jail_submounts : {
         name       = submount.name
@@ -161,37 +193,36 @@ resource "helm_release" "soperator_fluxcd_cm" {
           enabled              = var.accounting_enabled
           use_protected_secret = var.use_protected_secret
           mariadb_operator = var.accounting_enabled ? {
-            enabled         = var.accounting_enabled
-            storage_size    = var.accounting_enabled ? var.filestores.accounting.size_gibibytes : 0
+            enabled = var.accounting_enabled
+            storage_size = var.accounting_enabled ? coalesce(
+              try(var.filestores.accounting.size_gibibytes, null),
+              var.accounting_storage_size_gibibytes,
+            ) : 0
             metrics_enabled = var.telemetry_enabled
             resources       = local.resources.mariadb
           } : null
           slurmdbd_config = var.slurmdbd_config
           slurm_config    = var.slurm_accounting_config
-          resources = var.accounting_enabled ? {
-            cpu               = var.resources.accounting.cpu_cores - local.resources.munge.cpu - local.resources.mariadb.cpu
-            memory            = var.resources.accounting.memory_gibibytes - local.resources.munge.memory - local.resources.mariadb.memory
-            ephemeral_storage = var.resources.accounting.ephemeral_storage_gibibytes - local.resources.munge.ephemeral_storage - local.resources.mariadb.ephemeral_storage
-          } : null
+          resources       = local.accounting_resources
         }
 
         controller = {
           size = var.node_count.controller
           resources = {
             cpu = floor(
-              var.resources.controller.cpu_cores
+              var.node_capacity.controller.cpu_cores
               -local.resources.munge.cpu
               -(var.sssd_enabled ? local.resources.sssd.cpu : 0)
               -local.resources.kruise_daemon.cpu
             )
             memory = floor(
-              var.resources.controller.memory_gibibytes
+              var.node_capacity.controller.memory_gibibytes
               -local.resources.munge.memory
               -(var.sssd_enabled ? local.resources.sssd.memory : 0)
               -local.resources.kruise_daemon.memory
             )
             ephemeral_storage = floor(
-              var.resources.controller.ephemeral_storage_gibibytes
+              var.node_capacity.controller.ephemeral_storage_gibibytes
               -local.resources.munge.ephemeral_storage
               -(var.sssd_enabled ? local.resources.sssd.ephemeral_storage : 0)
             )
@@ -202,48 +233,45 @@ resource "helm_release" "soperator_fluxcd_cm" {
           size = 0
           resources = {
             cpu = floor(
-              var.resources.worker[0].cpu_cores
+              var.node_capacity.worker[0].cpu_cores
               -local.resources.munge.cpu
               -(var.sssd_enabled ? local.resources.sssd.cpu : 0)
             ) - local.resources.kruise_daemon.cpu
-            memory = floor(
-              var.resources.worker[0].memory_gibibytes
-              -local.resources.munge.memory
-              -(var.sssd_enabled ? local.resources.sssd.memory : 0)
-            ) - local.resources.kruise_daemon.memory
+            memory = local.worker_memory[0]
             ephemeral_storage = floor(
-              var.resources.worker[0].ephemeral_storage_gibibytes
+              var.node_capacity.worker[0].ephemeral_storage_gibibytes
               -local.resources.munge.ephemeral_storage
               -(var.sssd_enabled ? local.resources.sssd.ephemeral_storage : 0)
             )
-            gpus = var.resources.worker[0].gpus
+            gpus = var.node_capacity.worker[0].gpus
           }
-          shared_memory            = var.shared_memory_size_gibibytes
           slurm_node_extra         = local.slurm_node_extra
           sshd_config_map_ref_name = var.worker_sshd_config_map_ref_name
         }
 
         login = {
           size                     = var.node_count.login
+          autoscaling              = var.login_autoscaling
+          k8s_node_filter_name     = var.login_on_worker_nodes ? local.node_filters.worker.name : local.node_filters.login.name
           allocation_id            = var.login_allocation_id
           sshd_config_map_ref_name = var.login_sshd_config_map_ref_name
           root_public_keys         = var.login_ssh_root_public_keys
           public_ip                = var.login_public_ip
           resources = {
             cpu = floor(
-              var.resources.login.cpu_cores
+              var.node_capacity.login.cpu_cores
               -local.resources.munge.cpu
               -(var.sssd_enabled ? local.resources.sssd.cpu : 0)
               -local.resources.kruise_daemon.cpu
             )
             memory = floor(
-              var.resources.login.memory_gibibytes
+              var.node_capacity.login.memory_gibibytes
               -local.resources.munge.memory
               -(var.sssd_enabled ? local.resources.sssd.memory : 0)
               -local.resources.kruise_daemon.memory
             )
             ephemeral_storage = floor(
-              var.resources.login.ephemeral_storage_gibibytes
+              var.node_capacity.login.ephemeral_storage_gibibytes
               -local.resources.munge.ephemeral_storage
               -(var.sssd_enabled ? local.resources.sssd.ephemeral_storage : 0)
             )
@@ -251,8 +279,9 @@ resource "helm_release" "soperator_fluxcd_cm" {
         }
 
         exporter = {
-          enabled   = var.exporter_enabled
-          resources = local.resources.exporter
+          enabled                = var.exporter_enabled
+          resources              = local.resources.exporter
+          max_collector_inflight = var.exporter_max_collector_inflight
         }
 
         munge = {
@@ -290,20 +319,24 @@ resource "helm_release" "soperator_fluxcd_cm" {
     }
 
     resources = {
-      vm_single           = var.resources_vm_single
-      vm_agent            = var.resources_vm_agent
-      vm_logs             = var.resources_vm_logs_server
-      logs_collector      = var.resources_logs_collector
-      jail_logs_collector = var.resources_jail_logs_collector
-      events_collector    = var.resources_events_collector
-      node_configurator   = local.resources.node_configurator
-      slurm_operator      = local.resources.slurm_operator
-      slurm_checks        = local.resources.slurm_checks
-      dcgm_exporter       = local.resources.dcgm_exporter
-      nfs_server          = local.resources.nfs_server
+      vm_single                   = local.selected_preset.vm_single
+      vm_agent                    = local.selected_preset.vm_agent
+      vm_logs                     = local.selected_preset.vm_logs
+      logs_collector              = local.selected_preset.logs_collector
+      jail_logs_collector         = local.selected_preset.jail_logs_collector
+      events_collector            = local.selected_preset.events_collector
+      node_configurator           = local.resources.node_configurator
+      soperator_main_controller   = local.resources.soperator_main_controller
+      soperator_checks_controller = local.resources.soperator_checks_controller
+      dcgm_exporter               = local.resources.dcgm_exporter
+      nfs_server                  = local.resources.nfs_server
+      kruise_manager              = local.selected_preset.kruise_manager
+      kube_state_metrics          = local.selected_preset.kube_state_metrics
     }
 
     vm_agent_queue_count = local.vm_agent_queue_count
+
+    kube_state_metrics_max_scrape_size = local.kube_state_metrics_max_scrape_size
 
     slurm_nodesets_partitions = var.slurm_nodesets_partitions
     nodesets                  = var.worker_nodesets
@@ -312,6 +345,13 @@ resource "helm_release" "soperator_fluxcd_cm" {
       local_file.flux_release_rendered_nodesets.content,
     ]
   })]
+
+  lifecycle {
+    precondition {
+      condition     = local.accounting_resources == null ? true : alltrue([for amount in local.accounting_resources : amount > 0])
+      error_message = "Accounting node capacity must leave positive slurmdbd CPU, memory, and ephemeral storage after MariaDB, sidecar, and rebooter reservations."
+    }
+  }
 }
 
 resource "helm_release" "soperator_fluxcd_bootstrap" {
@@ -320,18 +360,14 @@ resource "helm_release" "soperator_fluxcd_bootstrap" {
   ]
 
   name       = "soperator-fluxcd-bootstrap"
-  repository = var.operator_stable ? "oci://cr.eu-north1.nebius.cloud/soperator" : "oci://cr.eu-north1.nebius.cloud/soperator-unstable"
+  repository = var.operator_stable ? "oci://cr.nebius.cloud/soperator" : "oci://cr.nebius.cloud/soperator-unstable"
   chart      = "helm-soperator-fluxcd-bootstrap"
   version    = var.operator_version
   namespace  = var.flux_namespace
 
   set {
     name  = "helmRepository.url"
-    value = var.operator_stable ? "oci://cr.eu-north1.nebius.cloud/soperator" : "oci://cr.eu-north1.nebius.cloud/soperator-unstable"
-  }
-
-  lifecycle {
-    ignore_changes = all
+    value = var.operator_stable ? "oci://cr.nebius.cloud/soperator" : "oci://cr.nebius.cloud/soperator-unstable"
   }
 }
 

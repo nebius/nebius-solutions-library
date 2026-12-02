@@ -1,7 +1,10 @@
 terraform {
+  required_version = ">= 1.11.4"
+
   required_providers {
     nebius = {
-      source = "terraform-provider.storage.eu-north1.nebius.cloud/nebius/nebius"
+      source  = "nebius/nebius"
+      version = ">= 0.6.70"
     }
     kubernetes = {
       source = "hashicorp/kubernetes"
@@ -20,10 +23,6 @@ terraform {
       version = ">=1.19.0"
     }
   }
-}
-
-provider "nebius" {
-  domain = "api.eu.nebius.cloud:443"
 }
 
 provider "helm" {

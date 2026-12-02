@@ -12,9 +12,20 @@ resources:
         helmRepository:
           interval: 15m
           nfsServer:
-            url: ${soperator_helm_repo_nfs}
+            url: ${soperator_helm_repo}
           soperator:
             url: ${soperator_helm_repo}
+          kruise:
+            url: ${kruise_helm_repo}
+            type: oci
+        customConfigmaps:
+          values:
+            %{~ if enroot_direct_squashfs_enabled ~}
+            enroot:
+              useDedicatedImageStorage: false
+            %{~ endif ~}
+            docker:
+              enabled: ${docker_enabled}
         certManager:
           enabled: true
           interval: 5m
@@ -58,56 +69,30 @@ resources:
           %{~ if mariadb_operator_version != "" ~}
           version: ${mariadb_operator_version}
           %{~ endif ~}
-          values: null
+
         observability:
           enabled: ${telemetry_enabled}
-          clusterName: ${cluster_name}
           publicEndpointEnabled: ${public_o11y_enabled}
-          region: ${region}
+          publicEndpointTokenKind: secret
+          tsaToken:
+            secretName: o11y-writer-sa-token
+            secretKey: accessToken
+            writer:
+              enabled: true
+              source: ${tsa_token_writer_source}
+              namespaces:
+                - monitoring-system
           opentelemetry:
-            enabled: ${telemetry_enabled}
-            logs:
-              %{~ if opentelemetry_collector_version != "" ~}
-              version: ${opentelemetry_collector_version}
-              %{~ endif ~}
-              interval: 5m
-              timeout: 5m
-              values:
-                resources:
-                  requests:
-                    memory: ${resources.logs_collector.memory}
-                    cpu: ${resources.logs_collector.cpu}
-                  limits:
-                    memory: ${resources.logs_collector.memory}
-                jailLogs:
-                  enabled: true
-                  resources:
-                    requests:
-                      memory: ${resources.jail_logs_collector.memory}
-                      cpu: ${resources.jail_logs_collector.cpu}
-                    limits:
-                      memory: ${resources.jail_logs_collector.memory}
+            ${indent(12, trimspace(otel_collectors_yaml))}
 
-            events:
-              %{~ if opentelemetry_collector_version != "" ~}
-              version: ${opentelemetry_collector_version}
-              %{~ endif ~}
-              interval: 5m
-              timeout: 5m
-              values:
-                resources:
-                  requests:
-                    memory: ${resources.events_collector.memory}
-                    cpu: ${resources.events_collector.cpu}
-                  limits:
-                    memory: ${resources.events_collector.memory}
           prometheusOperator:
-            enabled: ${telemetry_enabled}
+            enabled: ${prometheus_crds_enabled}
             interval: 5m
             timeout: 5m
             %{~ if prometheus_crds_version != "" ~}
             version: ${prometheus_crds_version}
             %{~ endif ~}
+
           vmStack:
             enabled: ${telemetry_enabled}
             crds:
@@ -117,15 +102,65 @@ resources:
               version: ${vmstack_crds_version}
               %{~ endif ~}
             interval: 5m
-            timeout: 5m
             %{~ if vmstack_version != "" ~}
             version: ${vmstack_version}
             %{~ endif ~}
+            %{~ if !create_pvcs ~}
+            valuesFrom:
+              - kind: ConfigMap
+                name: terraform-vmsingle-ephemeral-storage
+              - kind: ConfigMap
+                name: terraform-victoria-metrics-operator
+                optional: true
+              - kind: ConfigMap
+                name: victoria-metrics-operator
+                optional: true
+            %{~ endif ~}
+            %{~ if public_o11y_enabled ~}
+            dependsOn:
+              - name: '{{ include "soperator-fluxcd.fullname" . }}-ns'
+              - name: '{{ if and .Values.observability.publicEndpointEnabled (eq .Values.observability.publicEndpointTokenKind "secret") (include "soperator-fluxcd.o11yTsaTokenWriterEnabled" .) }}{{ include "soperator-fluxcd.o11yTsaTokenWriterName" . }}{{ end }}'
+              - name: '{{ if .Values.certManager.enabled }}{{ include "soperator-fluxcd.fullname" . }}-cert-manager{{ end }}'
+              - name: '{{ include "soperator-fluxcd.fullname" . }}-victoria-metrics-operator-crds'
+            %{~ endif ~}
             values:
+              kube-state-metrics:
+                %{~ if kube_state_metrics_max_scrape_size != null ~}
+                vmScrape:
+                  spec:
+                    endpoints:
+                      - port: http
+                        honorLabels: true
+                        max_scrape_size: "${kube_state_metrics_max_scrape_size}"
+                        metricRelabelConfigs:
+                          - action: drop
+                            if:
+                              - 'kube_node_spec_taint{key!="node.kubernetes.io/unschedulable"}'
+                              - 'kube_node_spec_taint{effect!="NoSchedule"}'
+                          - action: labeldrop
+                            regex: (uid|container_id|image_id)
+                      - port: metrics
+                        honorLabels: true
+                        metricRelabelConfigs:
+                          - action: labeldrop
+                            regex: (uid|container_id|image_id)
+                %{~ endif ~}
+                resources:
+                  requests:
+                    cpu: ${resources.kube_state_metrics.requests.cpu}
+                    memory: ${resources.kube_state_metrics.requests.memory}
+                  limits:
+                    memory: ${resources.kube_state_metrics.limits.memory}
+
               vmagent:
                 spec:
                   extraArgs:
-                    promscrape.maxScrapeSize: "33554432"
+                    # Default cap for scrape jobs without their own max_scrape_size.
+                    promscrape.maxScrapeSize: "134217728"
+                    %{~ if public_o11y_enabled ~}
+                    remoteWrite.flushInterval: 2s
+                    remoteWrite.maxRowsPerBlock: "12000"
+                    %{~ endif ~}
                   externalLabels:
                     iam_tenant_id: ${iam_tenant_id}
                     iam_project_id: ${iam_project_id}
@@ -137,9 +172,30 @@ resources:
                     limits:
                       memory: ${resources.vm_agent.memory}
                   %{~ if public_o11y_enabled ~}
+                  extraEnvs:
+                    - name: CLUSTER_NAME
+                      value: ${jsonencode(cluster_name)}
                   remoteWriteSettings:
                     queues: ${vm_agent_queue_count}
+                    label:
+                      cluster: "%%{CLUSTER_NAME}"
+                      container_id: ${iam_project_id}
+                      iam_tenant_id: ${iam_tenant_id}
+                      iam_project_id: ${iam_project_id}
+                      mk8s_cluster_id: ${k8s_cluster_id}
+                  remoteWrite:
+                    - url: https://write.monitoring.${region}.nebius.cloud/projects/${iam_project_id}/buckets/soperator/prometheus
+                      bearerTokenSecret:
+                        name: o11y-writer-sa-token
+                        key: accessToken
+                      inlineUrlRelabelConfig:
+                        - action: labeldrop
+                          regex: feature_node_kubernetes_io_.*|kubernetes_io_.*|nvidia_com_gpu.*
+                        - action: labeldrop
+                          regex: UUID|DCGM_FI_PROCESS_NAME|pci_bus_id|prometheus|DCGM_FI_DEV_SERIAL|DCGM_FI_DEV_NAME|job
+                    - url: http://vmsingle-metrics-victoria-metrics-k8s-stack.monitoring-system.svc.cluster.local.:8428/api/v1/write
                   %{~ endif ~}
+
               vmsingle:
                 spec:
                   extraArgs:
@@ -158,6 +214,7 @@ resources:
                     resources:
                       requests:
                         storage: ${resources.vm_single.size}
+                    storageClassName: "compute-csi-network-ssd-io-m3-ext4"
                   %{~ endif ~}
                   resources:
                     requests:
@@ -165,13 +222,15 @@ resources:
                       cpu: ${resources.vm_single.cpu}
                     limits:
                       memory: ${resources.vm_single.memory}
-              prometheusNodeExporter:
+
+              prometheus-node-exporter:
                 enabled: true
                 %{~ if slurm_cluster.use_preinstalled_gpu_drivers ~}
                 extraArgs:
                   - '--collector.ethtool.device-exclude=ibp.*'
                   - '--no-collector.infiniband'
                 %{~ endif ~}
+
           vmLogs:
             enabled: ${telemetry_enabled}
             interval: 5m
@@ -180,56 +239,38 @@ resources:
             version: ${vmlogs_version}
             %{~ endif ~}
             values:
-              persistentVolume:
-              %{~ if create_pvcs ~}
-                enabled: true
-                size: ${resources.vm_logs.size}
-                accessMode: ReadWriteOnce
-              %{~ else ~}
-                enabled: false
-              %{~ endif ~}
-              resources:
-                requests:
-                  memory: ${resources.vm_logs.memory}
-                  cpu: ${resources.vm_logs.cpu}
-                limits:
-                  memory: ${resources.vm_logs.memory}
+              server:
+                persistentVolume:
+                %{~ if create_pvcs ~}
+                  enabled: true
+                  size: ${resources.vm_logs.size}
+                  accessModes: [ReadWriteOnce]
+                %{~ else ~}
+                  enabled: false
+                %{~ endif ~}
+                resources:
+                  requests:
+                    memory: ${resources.vm_logs.memory}
+                    cpu: ${resources.vm_logs.cpu}
+                  limits:
+                    memory: ${resources.vm_logs.memory}
+
           dcgmExporter:
-            enabled: ${dcgm_job_mapping_enabled}
+            enabled: ${dcgm_exporter_enabled}
             version: ${operator_version}
             values:
-              hpcJobMapDir: ${dcgm_job_map_dir}
-              # waits for nvidia toolkit when not running on preinstalled gpu drivers, so opposite of use_preinstalled_gpu_drivers
-              validateToolkit: ${slurm_cluster.use_preinstalled_gpu_drivers ? "false" : "true"}
-              resources:
-                requests:
-                  memory: ${resources.dcgm_exporter.memory}Gi
-                  cpu: ${resources.dcgm_exporter.cpu}m
-                limits:
-                  memory: ${resources.dcgm_exporter.memory}Gi
+              validateToolkit: ${!slurm_cluster.use_preinstalled_gpu_drivers}
+              daemonSet:
+                nvidiaDcgmExporter:
+                  resources:
+                    requests:
+                      memory: ${resources.dcgm_exporter.memory}Gi
+                      cpu: ${resources.dcgm_exporter.cpu * 1000}m
+                    limits:
+                      memory: ${resources.dcgm_exporter.memory}Gi
 
-        securityProfilesOperator:
-          enabled: ${apparmor_enabled}
-          interval: 5m
-          timeout: 5m
-          %{~ if security_profiles_operator_version != "" ~}
-          version: ${security_profiles_operator_version}
-          %{~ endif ~}
-          values:
-            daemon:
-              resources:
-                limits:
-                  memory: 128Mi
-                requests:
-                  cpu: 100m
-                  memory: 128Mi
-            resources:
-              limits:
-                cpu: 500m
-                memory: 3Gi
-              requests:
-                cpu: 500m
-                memory: 3Gi
+          ${indent(10, chomp(nccl_profiles))}
+
         slurmCluster:
           enabled: true
           interval: 5m
@@ -237,19 +278,70 @@ resources:
           version: ${operator_version}
           namespace: soperator
           releaseName: soperator
-          overrideValues:
+          values:
             clusterName: ${name}
-            clusterType: ${slurm_cluster.nodes.worker.resources.gpus > 0 ? "gpu" : "cpu" }
+            podNamePrefix: disabled
             cudaVersion: ${slurm_cluster.cuda_version}
-            useDefaultAppArmorProfile: ${apparmor_enabled}
             maintenance: ${slurm_cluster.maintenance}
+            %{~ if pam_slurm_adopt.enabled ~}
+            pamSlurmAdopt:
+              enabled: true
+              exemptUsers: ${jsonencode(pam_slurm_adopt.exempt_users)}
+              exemptGroups: ${jsonencode(pam_slurm_adopt.exempt_groups)}
+            %{~ endif ~}
+            %{~ if length(slurm_cluster.custom_slurm_config) > 0 ~}
+            customSlurmConfig: |
+              %{~ for line in slurm_cluster.custom_slurm_config ~}
+              ${line}
+              %{~ endfor ~}
+            %{~ else ~}
+            customSlurmConfig: null
+            %{~ endif ~}
+            plugStackConfig:
+              pyxis:
+                useSquashfuse: ${enroot_direct_squashfs_enabled}
+              ncclInspectorPreConf:
+                enabled: ${nccl_inspector_profiling.enabled}
+                dumpDir: "${nccl_inspector_profiling.dump_dir}/%j/%s"
+                dumpVerbose: ${nccl_inspector_profiling.verbose}
 
-            %{~ if has_local_nvme ~}
             slurmScripts:
               builtIn:
-                nvme_raid_health.sh:
-                  enabled: true
-            %{~ endif ~}
+                # Clean /dev/shm shared with `docker run --ipc=host` containers around whole-node jobs.
+                drop_posix_shmem.sh:
+                  enabled: ${docker_enabled}
+              %{~ if has_nccl_network_vars ~}
+              taskPrologEnv:
+                enabled: true
+                sourceFiles:
+                  - /etc/profile.d/90-nccl-network-vars.sh
+                exportVars:
+                  - UCX_NET_DEVICES
+                  - NCCL_IB_HCA
+              extra:
+                nccl-network-vars.sh:
+                  content: |-
+                    #!/bin/bash
+                    ## Why cat here? https://slurm.schedmd.com/prolog_epilog.html
+                    cat /etc/profile.d/90-nccl-network-vars.sh
+                  config: |-
+                    {
+                      "name": "nccl-network-vars",
+                      "command": "./nccl-network-vars.sh",
+                      "platforms": ["any"],
+                      "skip_for_cpu_jobs": true,
+                      "skip_for_partial_gpu_jobs": false,
+                      "contexts": ["prolog"],
+                      "node_states": ["any"],
+                      "on_fail": "none",
+                      "on_ok": "none",
+                      "reason_base": "",
+                      "reason_append_details": false,
+                      "run_in_jail": true,
+                      "log": "slurm_scripts/$worker.$name.$context.out",
+                      "need_env": []
+                    }
+              %{~ endif ~}
 
             partitionConfiguration:
               configType: structured
@@ -259,6 +351,7 @@ resources:
                 - name: ${nodeset.name}
                   nodeSetRefs:
                     - "${nodeset.name}"
+                  topologyRef: "${nodeset.partition_topology}"
                   config: "Default=NO PriorityTier=2 MaxTime=INFINITE State=UP OverSubscribe=YES"
                 %{~ endif ~}
                 %{~ endfor ~}
@@ -272,6 +365,7 @@ resources:
                     - "${nodeset_ref}"
                   %{~ endfor ~}
                   %{~ endif ~}
+                  topologyRef: "${partition.topology}"
                   config: "${partition.config}"
                 %{~ endfor ~}
 
@@ -374,10 +468,12 @@ resources:
                   claimName: jail-pvc
                   readOnly: false
 
+              %{~ if slurm_cluster_storage.volume.controller_spool.enabled ~}
               - name: controller-spool
                 persistentVolumeClaim:
                   claimName: controller-spool-pvc
                   readOnly: false
+              %{~ endif ~}
 
               - name: worker-spool
                 emptyDir:
@@ -426,22 +522,31 @@ resources:
                 name: nvidia-driver-root
               %{~ endif ~}
 
-              %{~ if slurm_cluster.node_local_image_storage.enabled ~}
-              - name: image-storage
-                configMap:
-                  name: image-storage
-                  defaultMode: 500
-              %{~ endif ~}
-
-              %{~ if dcgm_job_mapping_enabled ~}
-              - name: hpc-jobs-dir
-                hostPath:
-                  path: ${dcgm_job_map_dir}
-                  type: DirectoryOrCreate
-              %{~ endif ~}
-
             populateJail:
-              k8sNodeFilterName: ${slurm_cluster.k8s_node_filters.system.name}
+              k8sNodeFilterName: ${slurm_cluster.populate_jail.k8s_node_filter_name}
+
+            topology:
+              topologies:
+                %{~ for topology in slurm_cluster.topology.topologies ~}
+                - name: "${topology.name}"
+                  %{~ if topology.cluster_default != null ~}
+                  clusterDefault: ${topology.cluster_default}
+                  %{~ endif ~}
+                  topo:
+                    type: "${topology.type}"
+                    %{~ if topology.type == "block" && length(topology.block_sizes) > 0 ~}
+                    blockSizes:
+                      %{~ for block_size in topology.block_sizes ~}
+                      - ${block_size}
+                      %{~ endfor ~}
+                    %{~ endif ~}
+                  %{~ if length(topology.nodeset_refs) > 0 ~}
+                  nodeSetRefs:
+                    %{~ for nodeset_ref in topology.nodeset_refs ~}
+                    - "${nodeset_ref}"
+                    %{~ endfor ~}
+                  %{~ endif ~}
+                %{~ endfor ~}
 
             periodicChecks:
               ncclBenchmark:
@@ -495,7 +600,7 @@ resources:
                 %{~ endif ~}
                 slurmdbd:
                   resources:
-                    cpu: ${slurm_cluster.nodes.accounting.resources.cpu * 1000}m
+                    cpu: ${format("%.0f", slurm_cluster.nodes.accounting.resources.cpu * 1000)}m
                     memory: ${slurm_cluster.nodes.accounting.resources.memory}Gi
                     ephemeralStorage: ${slurm_cluster.nodes.accounting.resources.ephemeral_storage}Gi
                 munge:
@@ -505,7 +610,7 @@ resources:
                     ephemeralStorage: ${slurm_cluster.nodes.munge.resources.ephemeral_storage}Gi
                 customInitContainers:
                   - name: ensure-jail-virtiofs
-                    image: cr.eu-north1.nebius.cloud/soperator/busybox
+                    image: cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
                     volumeMounts: [{ name: jail, mountPath: /volume-mount }]
                     command: ["grep", " /volume-mount virtiofs ", "/proc/mounts"]
                 %{~ endif ~}
@@ -525,7 +630,7 @@ resources:
                     ephemeralStorage: ${slurm_cluster.nodes.munge.resources.ephemeral_storage}Gi
                 customInitContainers:
                   - name: ensure-jail-virtiofs
-                    image: cr.eu-north1.nebius.cloud/soperator/busybox
+                    image: cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
                     volumeMounts: [{ name: jail, mountPath: /volume-mount }]
                     command: ["grep", " /volume-mount virtiofs ", "/proc/mounts"]
                 volumes:
@@ -539,12 +644,25 @@ resources:
                         - ReadWriteOnce
                       resources:
                         requests:
-                          storage: 50Gi
-                      storageClassName: "compute-csi-network-ssd-ext4"
+                          storage: ${93*3}Gi
+                      storageClassName: "compute-csi-network-ssd-io-m3-ext4"
                     %{~ endif ~}
               login:
                 size: ${slurm_cluster.nodes.login.size}
-                k8sNodeFilterName: ${slurm_cluster.k8s_node_filters.login.name}
+                %{~ if login_docker_enabled ~}
+                docker:
+                  enabled: true
+                %{~ endif ~}
+                userIsolation:
+                  enabled: ${login_user_isolation_enabled}
+                %{~ if slurm_cluster.nodes.login.autoscaling != null ~}
+                autoscaling:
+                  enabled: ${slurm_cluster.nodes.login.autoscaling.enabled}
+                  minReplicas: ${slurm_cluster.nodes.login.autoscaling.min_size}
+                  maxReplicas: ${slurm_cluster.nodes.login.autoscaling.max_size}
+                  targetCPUUtilizationPercentage: ${slurm_cluster.nodes.login.autoscaling.target_cpu_utilization_percentage}
+                %{~ endif ~}
+                k8sNodeFilterName: ${slurm_cluster.nodes.login.k8s_node_filter_name}
                 sshdServiceType: "LoadBalancer"
                 %{~ if slurm_cluster.nodes.login.allocation_id != null ~}
                 sshdServiceAnnotations:
@@ -553,14 +671,15 @@ resources:
                   "nebius.com/load-balancer-type": "internal"
                   %{~ endif ~}
                 %{~ endif ~}
-                %{~ if length(slurm_cluster.nodes.login.root_public_keys) > 0 ~}
                 sshdConfigMapRefName: "${slurm_cluster.nodes.login.sshd_config_map_ref_name}"
+                %{~ if length(slurm_cluster.nodes.login.root_public_keys) > 0 ~}
                 sshRootPublicKeys:
                   %{~ for key in slurm_cluster.nodes.login.root_public_keys ~}
                   - ${key}
                   %{~ endfor ~}
                 %{~ endif ~}
                 sshd:
+                  appArmorProfile: ${jsonencode(apparmor_profile)}
                   resources:
                     cpu: ${slurm_cluster.nodes.login.resources.cpu * 1000}m
                     memory: ${slurm_cluster.nodes.login.resources.memory}Gi
@@ -572,12 +691,12 @@ resources:
                     ephemeralStorage: ${slurm_cluster.nodes.munge.resources.ephemeral_storage}Gi
                 customInitContainers:
                   - name: ensure-jail-virtiofs
-                    image: cr.eu-north1.nebius.cloud/soperator/busybox
+                    image: cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
                     volumeMounts: [{ name: jail, mountPath: /volume-mount }]
                     command: ["grep", " /volume-mount virtiofs ", "/proc/mounts"]
                   %{~ if tailscale_enabled ~}
                   - name: tailscale
-                    image: cr.eu-north1.nebius.cloud/soperator/tailscale:latest # v1.88.4
+                    image: cr.nebius.cloud/soperator-proxy-docker-io/tailscale/tailscale:v1.104.2
                     imagePullPolicy: Always
                     restartPolicy: Always
                     securityContext:
@@ -591,8 +710,16 @@ resources:
                         valueFrom:
                           fieldRef:
                             fieldPath: metadata.uid
+                      - name: TS_AUTH_ONCE
+                        value: "true"
+                      - name: TS_BOOT_TIMEOUT
+                        value: 24h
                       - name: TS_DEBUG_FIREWALL_MODE
                         value: auto
+                      - name: TS_HOSTNAME
+                        valueFrom:
+                          fieldRef:
+                            fieldPath: metadata.name
                       - name: TS_KUBE_SECRET
                         valueFrom:
                           fieldRef:
@@ -602,12 +729,23 @@ resources:
                   %{~ endif ~}
                   %{~ for sub_mount in slurm_cluster.jail_submounts ~}
                   - name: ensure-jail-submount-${sub_mount.name}-virtiofs
-                    image: cr.eu-north1.nebius.cloud/soperator/busybox
+                    image: cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
                     volumeMounts: [{ name: '${sub_mount.name}', mountPath: /volume-mount }]
                     command: ["grep", " /volume-mount virtiofs ", "/proc/mounts"]
                   %{~ endfor ~}
                 volumes:
                   jailSubMounts:
+                    %{~ if login_docker_enabled ~}
+                    - name: login-image-storage
+                      mountPath: /mnt/image-storage
+                      volumeClaimTemplateSpec:
+                        accessModes:
+                          - ReadWriteOnce
+                        storageClassName: ${login_image_storage.spec.storage_class_name}
+                        resources:
+                          requests:
+                            storage: ${login_image_storage.spec.size_gibibytes}Gi
+                    %{~ endif ~}
                     %{~ if slurm_cluster.nfs.enabled ~}
                     - mountPath: ${slurm_cluster.nfs.mount_path}
                       name: nfs
@@ -639,6 +777,7 @@ resources:
               exporter:
                 enabled: ${slurm_cluster.nodes.exporter.enabled}
                 k8sNodeFilterName: ${slurm_cluster.k8s_node_filters.system.name}
+                maxCollectorInflight: ${slurm_cluster.nodes.exporter.max_collector_inflight}
                 exporterContainer:
                   resources:
                     cpu: ${slurm_cluster.nodes.exporter.resources.cpu * 1000}m
@@ -656,7 +795,7 @@ resources:
                     ephemeralStorage: ${slurm_cluster.nodes.rest.resources.ephemeral_storage}Gi
                 customInitContainers:
                   - name: ensure-jail-virtiofs
-                    image: cr.eu-north1.nebius.cloud/soperator/busybox
+                    image: cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
                     volumeMounts: [{ name: jail, mountPath: /volume-mount }]
                     command: ["grep", " /volume-mount virtiofs ", "/proc/mounts"]
 
@@ -674,12 +813,14 @@ resources:
           slurmClusterStorage:
             enabled: true
             interval: 5m
-            timeout: 5m
-            overrideValues:
+            values:
               volume:
                 controllerSpool:
+                  enabled: ${slurm_cluster_storage.volume.controller_spool.enabled}
+                  %{~ if slurm_cluster_storage.volume.controller_spool.enabled ~}
                   size: ${slurm_cluster_storage.volume.controller_spool.size}
                   filestoreDeviceName: ${slurm_cluster_storage.volume.controller_spool.device}
+                  %{~ endif ~}
                 jail:
                   size: ${slurm_cluster_storage.volume.jail.size}
                   filestoreDeviceName: ${slurm_cluster_storage.volume.jail.device}
@@ -746,11 +887,45 @@ resources:
           version: ${operator_version}
           releaseName: soperator-activechecks
           namespace: soperator
-          overrideValues:
+          values:
             slurmClusterRefName: ${name}
+%{ if soperator_active_checks_gpus_per_node != null ~}
+            slurmJob:
+              gpusPerNode: "${soperator_active_checks_gpus_per_node}"
+%{ endif ~}
+%{ if soperator_active_checks_on_worker_nodes ~}
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: ${slurm_cluster.k8s_node_filters.label.nodeset}
+                          operator: In
+                          values:
+%{ for worker in slurm_cluster.k8s_node_filters.worker.matches ~}
+                            - "${worker}"
+%{ endfor ~}
+            tolerations:
+              - key: ${slurm_cluster.k8s_node_filters.label.nodeset}
+                operator: Equal
+                value: ${slurm_cluster.k8s_node_filters.label.worker}
+                effect: NoSchedule
+%{ if slurm_cluster.nodes.worker.resources.gpus > 0 ~}
+              - key: ${slurm_cluster.k8s_node_filters.label.gpu}
+                operator: Exists
+                effect: NoSchedule
+%{ endif ~}
+%{ endif ~}
             checks:
-              ensure-dir-snccld-logs:
-                enabled: true
+              nccl-profiles-cleaner:
+                schedule: "*/5 * * * *"
+                %{~ if nccl_inspector_profiling.enabled ~}
+                k8sJobSpec:
+                  jobContainer:
+                    env:
+                      - name: "SNCCLPRECON_DUMP_DIR"
+                        value: "${nccl_inspector_profiling.dump_dir}"
+                %{~ endif ~}
               ${soperator_active_checks_override_block}
             cudaVersion: ${slurm_cluster.cuda_version}
 
@@ -760,24 +935,34 @@ resources:
           timeout: 5m
           version: ${operator_version}
           values:
-            manager:
-              resources:
-                requests:
-                  memory: ${resources.slurm_operator.requests.memory}Gi
-                  cpu: ${resources.slurm_operator.requests.cpu * 1000}m
-                limits:
-                  memory: ${resources.slurm_operator.limits.memory}Gi
+            serviceMonitor:
+              enabled: ${prometheus_crds_enabled}
+            controllerManager:
+              manager:
+                env:
+                  isMariadbCrdInstalled: ${accounting_enabled}
+                  isPrometheusCrdInstalled: ${prometheus_crds_enabled}
+                resources:
+                  requests:
+                    memory: ${resources.soperator_main_controller.requests.memory}Gi
+                    cpu: ${resources.soperator_main_controller.requests.cpu * 1000}m
+                  limits:
+                    memory: ${resources.soperator_main_controller.limits.memory}Gi
           kruise:
             enabled: true
             interval: 5m
             timeout: 5m
-            overrideValues:
+            values:
               manager:
-                image:
-                  repository: cr.eu-north1.nebius.cloud/soperator/kruise-manager
-              helmHooks:
-                image:
-                  repository: cr.eu-north1.nebius.cloud/soperator/kruise-helm-hook
+                # Scales with the sizing tier; the kruise manager OOM-ed on big
+                # clusters with the chart-default 1 cpu / 2Gi.
+                resources:
+                  requests:
+                    cpu: ${resources.kruise_manager.cpu}
+                    memory: ${resources.kruise_manager.memory}
+                  limits:
+                    cpu: ${resources.kruise_manager.cpu}
+                    memory: ${resources.kruise_manager.memory}
           soperatorChecks:
             enabled: true
             interval: 5m
@@ -785,44 +970,51 @@ resources:
             values:
               checks:
                 manager:
-                  enableNodeReplacement: true
-                  enableExtensiveCheck: true
+                  enableNodeReplacement: ${soperator_checks_node_replacement_enabled}
                   env:
                     maintenanceIgnoreNodeLabels: "${join(",", slurm_cluster.maintenance_ignore_node_labels)}"
                   resources:
                     requests:
-                      memory: ${resources.slurm_operator.requests.memory}Gi
-                      cpu: ${resources.slurm_operator.requests.cpu * 1000}m
+                      memory: ${resources.soperator_checks_controller.requests.memory}Gi
+                      cpu: ${resources.soperator_checks_controller.requests.cpu * 1000}m
                     limits:
-                      memory: ${resources.slurm_operator.limits.memory}Gi
+                      memory: ${resources.soperator_checks_controller.limits.memory}Gi
           nodeConfigurator:
             enabled: true
             interval: 5m
-            timeout: 5m
             values:
-              resources:
-                requests:
-                  memory: ${resources.node_configurator.requests.memory}Gi
-                  cpu: ${resources.node_configurator.requests.cpu * 1000}m
-                limits:
-                  memory: ${resources.node_configurator.limits.memory}Gi
+              rebooter:
+                resources:
+                  requests:
+                    memory: ${resources.node_configurator.requests.memory}Gi
+                    cpu: ${resources.node_configurator.requests.cpu * 1000}m
+                  limits:
+                    memory: ${resources.node_configurator.limits.memory}Gi
 
         notifier:
           enabled: ${notifier.enabled}
-          %{~ if notifier.enabled ~}
-          values:
-            slack:
-              webhookUrl: "${notifier.slack_webhook_url}"
+          %{~ if notifier.enabled && notifier.slack_webhook_url != null ~}
+          valuesFrom:
+            - kind: Secret
+              name: terraform-notifier-credentials
+              valuesKey: values.yaml
+            - kind: ConfigMap
+              name: terraform-soperator-notifier
+              optional: true
+              valuesKey: values.yaml
+            - kind: ConfigMap
+              name: soperator-notifier
+              optional: true
+              valuesKey: values.yaml
           %{~ endif ~}
 
         nfsServer:
           enabled: ${slurm_cluster.nfs_in_k8s.enabled}
           %{~ if slurm_cluster.nfs_in_k8s.enabled ~}
-          version: ${slurm_cluster.nfs_in_k8s.version}
-          overrideValues:
+          # The chart version and the image tag come from the soperator-fluxcd release.
+          values:
             image:
-              repository: ${soperator_image_repo_nfs}/nfs-server
-              tag: ${slurm_cluster.nfs_in_k8s.version}
+              repository: ${soperator_image_repo}/nfs-server
             nameOverride: nfs-server
             nfs:
               sharedDirectory: "/exported"
@@ -852,7 +1044,7 @@ resources:
             monitoring:
               enabled: true
               serviceMonitor:
-                enabled: true
+                enabled: ${prometheus_crds_enabled}
             %{~ endif ~}
           %{~ endif ~}
         tailscale:
@@ -862,3 +1054,28 @@ resources:
         ${ indent(8, release) }
 
         %{~ endfor ~}
+%{ if notifier.enabled && notifier.slack_webhook_url != null ~}
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: terraform-notifier-credentials
+      labels:
+        reconcile.fluxcd.io/watch: Enabled
+    type: Opaque
+    data:
+      values.yaml: ${base64encode(yamlencode({ slack = { webhookUrl = notifier.slack_webhook_url } }))}
+%{ endif ~}
+%{ if !create_pvcs ~}
+  # Pass null directly to the child chart so Helm removes its default VMSingle PVC.
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: terraform-vmsingle-ephemeral-storage
+      labels:
+        reconcile.fluxcd.io/watch: Enabled
+    data:
+      values.yaml: |
+        vmsingle:
+          spec:
+            storage: null
+%{ endif ~}
