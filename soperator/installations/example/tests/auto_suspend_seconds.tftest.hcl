@@ -58,7 +58,7 @@ run "auto_suspend_seconds_is_omitted_by_default" {
 
   assert {
     condition = [
-      for nodeset in yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.overrideValues.nodesets :
+      for nodeset in yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.nodesets :
       try(nodeset.nodeConfig.autoSuspendSeconds, null)
     ] == [null]
     error_message = "An unset auto_suspend_seconds must not render nodeConfig.autoSuspendSeconds."
@@ -78,7 +78,7 @@ run "auto_suspend_seconds_renders_zero_and_positive_values" {
 
   assert {
     condition = [
-      for nodeset in yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.overrideValues.nodesets :
+      for nodeset in yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.nodesets :
       try(nodeset.nodeConfig.autoSuspendSeconds, null)
     ] == [0, 600, 2147483647]
     error_message = "auto_suspend_seconds must render as nodeConfig.autoSuspendSeconds, including 0."
