@@ -90,7 +90,10 @@ through the gateway. This applies to every resource in that subnet.
      jq -r '.worker_route_table_id')
    ```
 
-   This table contains the IPv4 default route (`0.0.0.0/0`) through the gateway.
+   This table contains 16 IPv4 routes through the gateway, covering all addresses
+   except `169.254.0.0/16`. Link-local metadata and VPC DNS traffic must not be
+   forwarded through the gateway. Do not add a catch-all `0.0.0.0/0` NAT route
+   to this table; it would defeat the exclusion.
    If the subnet uses other custom routes, add those routes to this table before
    attaching it.
 
@@ -106,6 +109,17 @@ through the gateway. This applies to every resource in that subnet.
 5. On a private worker, run `curl -4 https://ifconfig.me/ip` and confirm the address
    belongs to `public_ip_cidrs`. Then start a Pod on a private worker using an
    uncached image to verify container image pulls.
+
+## Upgrading an existing gateway
+
+Terraform replaces the single worker `0.0.0.0/0` route with 16 routes that exclude
+`169.254.0.0/16`. The route table ID stays the same, so an already attached worker
+subnet does not need to be reattached. Gateway nodes and public IPs are unchanged.
+
+Apply during a suitable change window: the route replacement is not atomic, so
+outbound routing may change while the routes converge. Check the plan for 16
+route creations and deletion of the old catch-all route. Remove any separately
+managed route that would still send link-local traffic to the NAT gateway.
 
 ## Undo the routing change
 
