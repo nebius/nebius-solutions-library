@@ -146,6 +146,22 @@ fleet = {
     ngc_api_key_env          = "NGC_API_KEY"          # NIM images through the cache, NGC-hosted weights
     hf_token_env             = "HF_TOKEN"             # gated Hugging Face weights
     registry_credentials_env = "REGISTRY_CREDENTIALS" # JSON {"<host>": {"username": "...", "password": "..."}}
+
+    # Optional SecretStash workload sync. Provision each IAM account in its target cluster's project
+    # with mysterybox.payload-viewer on this exact secret. See docs/RELIABILITY.md.
+    # external_secrets_chart_version = "2.10.0"
+    # workload_secrets = {
+    #   app = {
+    #     namespace = "models"
+    #     name      = "app-credentials"
+    #     secret_id = "mbsec-e00xxxxxxxxxxxxxxxxx"
+    #     federated_service_accounts = {
+    #       hub     = "serviceaccount-e00xxxxxxxxxxxxxxxxx"
+    #       control = "serviceaccount-e00yyyyyyyyyyyyyyyyy"
+    #     }
+    #   }
+    # }
+    # Use mysterybox_credentials_secret = "secretstash-bootstrap" for targets without a federated account.
   }
 
   # Tenants: namespace tenant-<name> on every cluster, a bucket + identity per region, LiteLLM API keys

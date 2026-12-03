@@ -243,6 +243,13 @@ check_tests() {
   step "tests: filesystem attachment and GPU scale-to-zero storage"
   tf stack/modules/cluster init -backend=false -input=false > /dev/null
   tf stack/modules/cluster test -no-color
+  step "tests: SecretStash authentication and scoped token requests"
+  (
+    cd "$ROOT/../modules/external-secret-mysterybox"
+    export TF_DATA_DIR="$TMP/secretstash-terraform"
+    terraform init -backend=false -input=false > /dev/null
+    terraform test -no-color
+  )
 }
 
 case "$part" in
