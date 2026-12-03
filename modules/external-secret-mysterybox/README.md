@@ -17,14 +17,14 @@ What this module manages:
   provider
 - One `ExternalSecret` that extracts all key/value pairs from one MysteryBox
   secret into one Kubernetes Secret
+- An optional Kubernetes reader service account and scoped TokenRequest RBAC
 
 What this module does not manage:
 
 - Nebius service account creation
 - Nebius MysteryBox secret creation
 - External Secrets Operator installation
-- IAM federated credentials, Kubernetes service accounts, or TokenRequest RBAC
-  used by workload identity federation
+- Nebius IAM federated credentials and SecretStash access grants
 - Any consumer-specific wiring beyond exposing the resulting Secret name
 - The bootstrap Kubernetes Secret that holds the Nebius Subject Credentials JSON
   used by credentials-based authentication
@@ -35,12 +35,16 @@ Creation boundary:
   - The Nebius MysteryBox secret identified by `mysterybox_secret_id`
   - The Nebius service account used by External Secrets
   - The permissions that allow that service account to read MysteryBox payloads
-  - The IAM trust, Kubernetes service account, and RBAC for workload identity
+  - The IAM trust for workload identity
+  - The Kubernetes reader service account and TokenRequest permissions when
+    the caller elects to manage them separately
   - The out-of-band bootstrap Kubernetes Secret for credentials-based authentication
 - Created by this module in Terraform:
   - The target namespace when `create_namespace = true`
   - The `SecretStore` or `ClusterSecretStore` when `create_secret_store = true`
   - The `ExternalSecret`
+  - The reader service account, Role, and RoleBinding when the module manages
+    the store and `workload_identity.token_request` is set
 - Created and reconciled by External Secrets Operator:
   - The synced target Kubernetes Secret
 
@@ -73,6 +77,53 @@ Outputs:
 - `external_secret_name`
 - `secret_name`
 - `mysterybox_secret_id`
+
+## Architecture
+
+The `ExternalSecret` tells External Secrets Operator (ESO) which SecretStash
+payload to fetch and which Kubernetes Secret to reconcile. The `SecretStore`
+identifies the dedicated Kubernetes reader service account and the Nebius IAM
+service account that ESO should use.
+
+```mermaid
+sequenceDiagram
+    box Managed Kubernetes (MK8s)
+        participant K8s as Kubernetes API
+        participant ESO as External Secrets Operator
+        participant Kubelet
+        participant Pod as Application Pod
+    end
+    box Nebius AI Cloud APIs
+        participant IAM as Nebius IAM
+        participant Stash as SecretStash
+    end
+    ESO->>K8s: TokenRequest for the reader service account
+    K8s-->>ESO: Return a short-lived reader JWT
+    ESO->>IAM: Exchange JWT for an IAM access token
+    Note over IAM: Trust checks the OIDC issuer<br/>and reader identity
+    IAM-->>ESO: Return a short-lived IAM access token
+    ESO->>Stash: Read the authorized secret payload
+    Stash-->>ESO: Return the secret payload
+    ESO->>K8s: Create or update the target Kubernetes Secret
+    Kubelet->>K8s: Read the Secret referenced by the Pod
+    K8s-->>Kubelet: Return the target Secret
+    Kubelet-->>Pod: Mount the Secret or set<br/>startup environment variables
+```
+
+### Why use workload identity
+
+| Concern | Credentials-based setup | Workload identity federation |
+| --- | --- | --- |
+| First sync | An operator generates a Nebius service account key and creates a bootstrap Kubernetes Secret out of band. | ESO can authenticate on first reconcile once IAM trust and Kubernetes permissions are in place. |
+| Credential exposure | The bootstrap Secret contains a private key usable until its IAM authorized key expires or is revoked. | ESO obtains short-lived tokens on demand. The cluster needs no copy of a Nebius service account private key. |
+| Scope | SecretStash access follows the IAM roles assigned to the service account associated with the key. | Federation binds the cluster's OIDC issuer and the exact Kubernetes service account. The recommended setup scopes TokenRequest RBAC to that account and the IAM grant to the source secret. |
+| Operations | Key rotation requires issuing a replacement and updating the bootstrap Secret. | ESO refreshes its authentication automatically. An unpinned `ExternalSecret` follows the primary SecretStash version on the configured refresh interval. |
+
+ESO writes the application payload to a Kubernetes Secret. Kubernetes RBAC
+governs access to that copy, and encryption at rest depends on cluster
+configuration. Pods that consume the Secret through environment variables need
+a restart to receive a new value. See the
+[Nebius SecretStash setup guide](https://docs.nebius.com/mysterybox/kubernetes#set-up-authentication-and-connect-eso-to-secretstash).
 
 ## Credentials-based example
 
