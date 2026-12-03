@@ -1,0 +1,101 @@
+name: PR review automation
+
+# Reviews each qualifying pull request once and keeps one comment up to date.
+# Skills, modules, settings and scripts are read from the PR's BASE commit, never from
+# the PR's own changes, so a PR can't alter the rules it is judged by.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out the base commit (never the PR's own changes)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Step 1, check the PR qualifies
+        id: gate
+        run: python3 .github/pr-review/gate.py
+
+      - name: Step 2, read the PR changes
+        id: collect
+        if: steps.gate.outputs.decision == 'review'
+        run: bash .github/pr-review/collect.sh
+
+      - name: Install Terraform (for the format check only)
+        if: steps.gate.outputs.decision == 'review'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Step 2, format check
+        id: format
+        if: steps.gate.outputs.decision == 'review'
+        continue-on-error: true
+        run: bash .github/pr-review/format_check.sh
+
+      - name: Install Claude Code
+        if: steps.gate.outputs.decision == 'review'
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Steps 3 to 5, review and write the comment (the only AI step)
+        id: review
+        if: steps.gate.outputs.decision == 'review'
+        env:
+          # The key is the repository secret PR_REVIEW_API_KEY, passed under the name
+          # Claude Code expects. It is never written to a file or a comment.
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_API_KEY }}
+          # The private endpoint. If the gateway rejects this address, try it with /v1 on the end.
+          ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
+        run: |
+          mkdir -p .review/out
+          claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/." \
+            --max-turns 25 \
+            --allowedTools "Read" "Grep" "Glob" "Skill" "Write(.review/out/**)" \
+            --disallowedTools "Bash" "WebFetch" "WebSearch" "Edit"
+
+      - name: Verify the comment
+        id: verify
+        if: steps.review.outcome == 'success'
+        run: python3 .github/pr-review/verify.py .review/out/comment.md
+
+      - name: Step 6, post or update the one comment
+        id: post
+        if: steps.verify.outcome == 'success'
+        run: bash .github/pr-review/post.sh .review/out/comment.md
+
+      - name: Record the run
+        if: always()
+        env:
+          RUN_STATUS: ${{ steps.post.outcome == 'success' && 'reviewed' || (steps.gate.outputs.decision == 'skip' && 'skipped' || 'failed') }}
+          RUN_REASON: ${{ steps.gate.outputs.reason }}
+        run: python3 .github/pr-review/record.py
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-review-record-${{ github.event.pull_request.number }}
+          path: .review/record.json
+          if-no-files-found: ignore
+          retention-days: 90

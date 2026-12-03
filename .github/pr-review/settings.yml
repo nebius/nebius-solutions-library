@@ -1,0 +1,15 @@
+# PR review automation settings. Read from the base branch by the gate.
+excluded_labels:
+  - Soperator
+# A PR whose title starts with any of these is skipped.
+excluded_title_prefixes:
+  - SCHED
+# Largest diff, in characters, passed to the review. The rest is flagged as not reviewed.
+diff_size_cap: 60000
+# A draft PR into one of these branches is still reviewed. This is for the lab test only.
+test_base_branches:
+  - pr-review-automation-test
+# A base is "far behind" when the PR's merge-base is more than this many commits, or
+# more than this many days, behind the base branch.
+far_behind_commits: 100
+far_behind_days: 60
