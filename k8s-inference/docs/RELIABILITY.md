@@ -30,7 +30,9 @@ Jobs snapshot regional pool rates at submission, including explicitly configured
 
 ## Secrets and TLS
 
-Use `env_secrets: ["app-credentials"]` in a model definition to reference workload Secrets. Endpoint Secrets live in `models`, and run Secrets live in the tenant namespace. The optional `secrets.workload_secrets` map synchronizes a SecretStash secret to each fleet cluster. Ensure the namespace exists on every cluster. Set `create_namespace = true` only for a namespace owned by this workload secret entry. Use a target Secret name that the platform does not already manage.
+Use `env_secrets: ["app-credentials"]` in a model definition to reference workload Secrets. Endpoint Secrets live in `models`, and run Secrets live in the tenant namespace. The optional `secrets.workload_secrets` map synchronizes a SecretStash secret to each fleet cluster. Use a target Secret name that the platform does not already manage.
+
+The target namespace must exist on every target cluster before sync is enabled, or be created by the workload secret entry. For a namespace owned by a tenant chart, apply the tenant first and leave `create_namespace = false`. Set `create_namespace = true` only when the workload secret entry owns the namespace.
 
 **Credentials-based authentication.** Set `secrets.mysterybox_credentials_secret` to the name of a Kubernetes Secret containing `subject-credentials.json` in each target namespace. Create it out of band before enabling the workload secret entry. ESO chart `2.2.0` remains the default.
 

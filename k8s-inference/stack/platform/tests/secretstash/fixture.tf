@@ -59,9 +59,3 @@ resource "kubernetes_namespace_v1" "ns" {
     name = each.key
   }
 }
-
-resource "helm_release" "tenant" {
-  for_each = {}
-  name     = each.key
-  chart    = "unused"
-}

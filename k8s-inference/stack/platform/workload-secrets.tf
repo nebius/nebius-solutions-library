@@ -58,6 +58,5 @@ module "workload_secret" {
     }
   }
 
-  # The target namespace can be owned by the platform or the tenant chart.
-  depends_on = [module.external_secrets, kubernetes_namespace_v1.ns, helm_release.tenant]
+  depends_on = [module.external_secrets, kubernetes_namespace_v1.ns]
 }
