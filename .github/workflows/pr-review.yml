@@ -84,8 +84,8 @@ jobs:
           mkdir -p .review/out
           claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/; Claude's built-in code review result is there as builtin-review.md when it ran." \
             --max-turns 25 \
-            --allowedTools "Read" "Grep" "Glob" "Skill" "Write(.review/out/**)" \
-            --disallowedTools "Bash" "WebFetch" "WebSearch" "Edit"
+            --allowedTools "Read" "Grep" "Glob" "Skill" "Edit(.review/out/**)" \
+            --disallowedTools "Bash" "WebFetch" "WebSearch"
 
       - name: Verify the comment
         id: verify
