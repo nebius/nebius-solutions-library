@@ -3,6 +3,15 @@ resource "terraform_data" "gb300_validation" {
 
   lifecycle {
     precondition {
+      condition = !var.gb300.dra || try(
+        tonumber(split(".", var.k8s_version)[0]) == 1 &&
+        tonumber(split(".", var.k8s_version)[1]) >= 36,
+        false
+      )
+      error_message = "GB300 DRA requires an explicit k8s_version of 1.36 or later."
+    }
+
+    precondition {
       condition     = local.gb300_rack_count == 1 || local.enable_gpu_cluster
       error_message = "GB300 deployments with two or more racks require infiniband_fabric for cross-rack connectivity. A single rack may omit it."
     }
@@ -28,6 +37,11 @@ resource "terraform_data" "gb300_validation" {
     precondition {
       condition     = !var.gpu_nodes_preemptible
       error_message = "Production GB300 rack nodes cannot be preemptible."
+    }
+
+    precondition {
+      condition     = var.gpu_nodes_spot_pricing_policy_id == null
+      error_message = "GB300 rack nodes cannot be preemptible, so gpu_nodes_spot_pricing_policy_id must be unset."
     }
 
     precondition {
@@ -92,9 +106,14 @@ resource "nebius_mk8s_v1_node_group" "gb300" {
 
   template = {
     metadata = {
-      labels = {
-        "nebius.com/nvlink-instance-group" = nebius_compute_v1_nvl_instance_group.gb300[each.key].id
-      }
+      labels = merge(
+        {
+          "nebius.com/nvlink-instance-group" = nebius_compute_v1_nvl_instance_group.gb300[each.key].id
+        },
+        local.gb300_dra_enabled ? {
+          "nvidia.com/dra-kubelet-plugin" = "true"
+        } : {}
+      )
     }
 
     boot_disk = {
@@ -122,8 +141,6 @@ resource "nebius_mk8s_v1_node_group" "gb300" {
       preset   = local.gb300_preset
     }
 
-    reservation_policy = var.gpu_nodes_reservation_policy
-
     filesystems = var.enable_filestore ? [{
       attach_mode = "READ_WRITE"
       mount_tag   = "data"
@@ -132,8 +149,12 @@ resource "nebius_mk8s_v1_node_group" "gb300" {
       }
     }] : null
 
-    gpu_cluster  = local.enable_gpu_cluster ? nebius_compute_v1_gpu_cluster.fabric_2[0] : null
-    gpu_settings = { drivers_preset = local.device_preset }
+    gpu_cluster = local.enable_gpu_cluster ? nebius_compute_v1_gpu_cluster.fabric_2[0] : null
+    gpu_settings = {
+      drivers_preset = local.device_preset
+      # Keep false explicit so switching DRA off also disables it on existing nodes.
+      dra = var.gb300.dra
+    }
     nvlink = {
       nvl_instance_group_id = nebius_compute_v1_nvl_instance_group.gb300[each.key].id
     }

@@ -36,18 +36,17 @@ resource "terraform_data" "wait_for_slurm_cluster_available" {
 
   provisioner "local-exec" {
     interpreter = ["/bin/bash", "-c"]
-    command = join(
-      " ",
-      [
-        "kubectl", "wait",
-        "--for=jsonpath='{.status.phase}'=Available",
-        "--timeout", "1h",
-        "--context", var.k8s_cluster_context,
-        "-n", var.name,
-        "slurmcluster.slurm.nebius.ai/${var.name}"
-      ]
-    )
+    environment = {
+      K8S_CLUSTER_CONTEXT     = var.k8s_cluster_context
+      SLURM_CLUSTER_NAME      = var.name
+      SLURM_CLUSTER_NAMESPACE = var.name
+    }
+    command = "/bin/bash ${path.module}/scripts/wait_for_slurm_cluster_available.sh"
   }
+}
+
+locals {
+  prometheus_crds_enabled = var.telemetry_enabled && var.prometheus_crds_enabled
 }
 
 resource "helm_release" "soperator_fluxcd_cm" {
@@ -73,48 +72,46 @@ resource "helm_release" "soperator_fluxcd_cm" {
     backups_enabled = var.backups_enabled
     backups_config  = var.backups_enabled ? var.backups_config : null
 
-    soperator_helm_repo      = local.helm.repository.slurm
-    soperator_helm_repo_nfs  = var.nfs_in_k8s.use_stable_repo ? local.helm.repository.slurm_stable : local.helm.repository.slurm
-    soperator_image_repo     = local.image.repository
-    soperator_image_repo_nfs = var.nfs_in_k8s.use_stable_repo ? local.image.repository_stable : local.image.repository
+    soperator_helm_repo  = local.helm.repository.slurm
+    soperator_image_repo = local.image.repository
 
     # The custom kruise chart is only published to the stable repo.
     kruise_helm_repo = local.helm.repository.slurm_stable
 
     dcgm_exporter_enabled          = var.dcgm_exporter_enabled
     enroot_direct_squashfs_enabled = var.enroot_direct_squashfs_enabled
-    # Cluster-wide toggle for the [program:dockerd] block in the shared jail
-    # supervisord config (customConfigmaps), which is one configmap for the whole
-    # cluster and cannot be made per-nodeset. It is NOT the per-nodeset Docker
-    # switch: each nodeset's Docker is gated separately by its own
-    # node_local_image_storage.enabled in the nodesets values (docker-proxy sidecar
-    # + masking docker/dockerd binaries in the jail). Here we only decide whether to
-    # keep dockerd in the shared supervisord at all: keep it if any nodeset has
-    # image-storage disks (Docker requires them for OCI data), drop it entirely only
-    # when no nodeset does, so disk-less clusters don't restart-loop a stub dockerd.
-    docker_enabled = anytrue([for nodeset in var.worker_nodesets : nodeset.node_local_image_storage.enabled])
+    # The shared jail must retain dockerd when either login or workers use Docker.
+    docker_enabled               = var.login_image_storage.enabled || anytrue([for nodeset in var.worker_nodesets : nodeset.node_local_image_storage.enabled])
+    login_docker_enabled         = var.login_image_storage.enabled
+    login_image_storage          = var.login_image_storage
+    login_user_isolation_enabled = var.login_user_isolation_enabled
+    pam_slurm_adopt              = var.pam_slurm_adopt
 
     tailscale_enabled       = var.tailscale_enabled
     apparmor_profile        = local.apparmor_profile
     enable_soperator_checks = var.enable_soperator_checks
 
-    operator_version                          = var.operator_version
-    cert_manager_version                      = var.cert_manager_version
-    k8up_version                              = var.k8up_version
-    mariadb_operator_version                  = var.mariadb_operator_version
-    opentelemetry_collector_version           = var.opentelemetry_collector_version
-    opentelemetry_batch                       = var.opentelemetry_batch
-    opentelemetry_batch_enabled               = local.opentelemetry_batch_enabled
-    opentelemetry_sending_queue               = var.opentelemetry_sending_queue
-    opentelemetry_sending_queue_enabled       = local.opentelemetry_sending_queue_enabled
-    opentelemetry_delete_jail_logs_after_read = var.opentelemetry_delete_jail_logs_after_read
-    opentelemetry_delete_jail_logs_min_age    = var.opentelemetry_delete_jail_logs_min_age
-    prometheus_crds_version                   = var.prometheus_crds_version
-    vmstack_version                           = var.vmstack_version
-    vmstack_crds_version                      = var.vmstack_crds_version
-    vmlogs_version                            = var.vmlogs_version
-    notifier                                  = var.soperator_notifier
-    nccl_inspector_profiling                  = var.nccl_inspector_profiling
+    operator_version         = var.operator_version
+    cert_manager_version     = var.cert_manager_version
+    k8up_version             = var.k8up_version
+    mariadb_operator_version = var.mariadb_operator_version
+    otel_collectors_yaml     = local.otel_collectors_yaml
+    prometheus_crds_enabled  = local.prometheus_crds_enabled
+    prometheus_crds_version  = var.prometheus_crds_version
+    vmstack_version          = var.vmstack_version
+    vmstack_crds_version     = var.vmstack_crds_version
+    vmlogs_version           = var.vmlogs_version
+    notifier                 = var.soperator_notifier
+    nccl_inspector_profiling = var.nccl_inspector_profiling
+
+    nccl_profiles = templatefile("${path.module}/templates/helm_values/nccl_profiles.yaml.tftpl", {
+      pod_monitor       = local.prometheus_crds_enabled
+      profiling         = var.nccl_inspector_profiling
+      delete_after_read = var.opentelemetry_delete_jail_logs_after_read
+      queue             = local.otel_local_queue
+      resources         = local.selected_preset.nccl_profiles_collector
+      gomaxprocs        = local.otel_gomaxprocs.nccl_profiles_collector
+    })
 
     name                    = var.name
     cluster_name            = var.cluster_name
@@ -174,12 +171,10 @@ resource "helm_release" "soperator_fluxcd_cm" {
       k8s_node_filters               = local.node_filters
       maintenance_ignore_node_labels = local.maintenance_ignore_node_labels
 
-      # GB300 worker nodes are ARM. The populate-jail job must run on an ARM
-      # node so Kubernetes pulls the ARM image variant and writes ARM binaries
-      # into the jail during first cluster creation. Other platforms keep the
-      # historical system-node placement.
+      # The recipe selects a target matching the shared jail architecture.
+      # Keep historical placement for module callers without an explicit target.
       populate_jail = {
-        k8s_node_filter_name = var.login_on_worker_nodes ? local.node_filters.worker.name : local.node_filters.system.name
+        k8s_node_filter_name = coalesce(var.populate_jail_node_filter_name, var.login_on_worker_nodes ? local.node_filters.worker.name : local.node_filters.system.name)
       }
 
       jail_submounts = [for submount in var.filestores.jail_submounts : {
@@ -208,11 +203,7 @@ resource "helm_release" "soperator_fluxcd_cm" {
           } : null
           slurmdbd_config = var.slurmdbd_config
           slurm_config    = var.slurm_accounting_config
-          resources = var.accounting_enabled ? {
-            cpu               = var.node_capacity.accounting.cpu_cores - local.resources.munge.cpu - local.resources.mariadb.cpu
-            memory            = var.node_capacity.accounting.memory_gibibytes - local.resources.munge.memory - local.resources.mariadb.memory
-            ephemeral_storage = var.node_capacity.accounting.ephemeral_storage_gibibytes - local.resources.munge.ephemeral_storage - local.resources.mariadb.ephemeral_storage
-          } : null
+          resources       = local.accounting_resources
         }
 
         controller = {
@@ -254,7 +245,6 @@ resource "helm_release" "soperator_fluxcd_cm" {
             )
             gpus = var.node_capacity.worker[0].gpus
           }
-          shared_memory            = var.shared_memory_size_gibibytes
           slurm_node_extra         = local.slurm_node_extra
           sshd_config_map_ref_name = var.worker_sshd_config_map_ref_name
         }
@@ -335,7 +325,6 @@ resource "helm_release" "soperator_fluxcd_cm" {
       logs_collector              = local.selected_preset.logs_collector
       jail_logs_collector         = local.selected_preset.jail_logs_collector
       events_collector            = local.selected_preset.events_collector
-      nccl_profiles_collector     = local.selected_preset.nccl_profiles_collector
       node_configurator           = local.resources.node_configurator
       soperator_main_controller   = local.resources.soperator_main_controller
       soperator_checks_controller = local.resources.soperator_checks_controller
@@ -356,6 +345,13 @@ resource "helm_release" "soperator_fluxcd_cm" {
       local_file.flux_release_rendered_nodesets.content,
     ]
   })]
+
+  lifecycle {
+    precondition {
+      condition     = local.accounting_resources == null ? true : alltrue([for amount in local.accounting_resources : amount > 0])
+      error_message = "Accounting node capacity must leave positive slurmdbd CPU, memory, and ephemeral storage after MariaDB, sidecar, and rebooter reservations."
+    }
+  }
 }
 
 resource "helm_release" "soperator_fluxcd_bootstrap" {

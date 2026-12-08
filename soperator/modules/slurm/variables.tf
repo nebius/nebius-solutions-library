@@ -4,8 +4,14 @@ variable "name" {
 }
 
 variable "operator_version" {
-  description = "Version of the Soperator."
+  description = "Soperator chart version used by the Pro recipe."
   type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^(5[.][1-9][0-9]*|([6-9]|[1-9][0-9]+)[.][0-9]+)[.][0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$", var.operator_version))
+    error_message = "The Pro recipe requires an Soperator chart version of 5.1.0 or later, including CI builds such as 5.1.0-r2c0d18a3. For older charts, use the matching Pro recipe."
+  }
 }
 
 variable "operator_stable" {
@@ -36,6 +42,48 @@ variable "k8s_cluster_id" {
 }
 
 # region Configuration
+
+variable "login_image_storage" {
+  description = "Per-login image-storage PVC configuration. Enabling it also enables login Docker."
+  type = object({
+    enabled = optional(bool, false)
+    spec = optional(object({
+      size_gibibytes     = number
+      filesystem_type    = string
+      storage_class_name = string
+    }))
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = !var.login_image_storage.enabled || var.login_image_storage.spec != null
+    error_message = "login_image_storage.spec must be provided if enabled."
+  }
+}
+
+variable "login_user_isolation_enabled" {
+  description = "Enable per-user cgroup isolation for login SSH sessions. Required when login Docker is enabled."
+  type        = bool
+  default     = true
+  nullable    = false
+
+  validation {
+    condition     = !var.login_image_storage.enabled || var.login_user_isolation_enabled
+    error_message = "Login Docker requires login_user_isolation_enabled=true."
+  }
+}
+
+variable "pam_slurm_adopt" {
+  description = "Require worker SSH sessions to join a running Slurm job, except for exempt users and groups."
+  type = object({
+    enabled       = optional(bool, false)
+    exempt_users  = optional(list(string), [])
+    exempt_groups = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
+}
 
 variable "slurm_custom_config_override" {
   description = "Custom Slurm settings to append or override the auto-generated ones. One setting per element."
@@ -130,9 +178,9 @@ variable "node_count" {
 variable "login_autoscaling" {
   description = "CPU-based login pod autoscaling. Its bounds override node_count.login when enabled."
   type = object({
-    enabled                           = bool
+    enabled                           = optional(bool, false)
     min_size                          = optional(number, 1)
-    max_size                          = optional(number, 4)
+    max_size                          = optional(number, 10)
     target_cpu_utilization_percentage = optional(number, 70)
   })
   default  = null
@@ -248,6 +296,14 @@ resource "terraform_data" "check_worker_nodesets" {
     }
 
     precondition {
+      condition = length(setsubtract(
+        local.worker_nodeset_names_in_ranges,
+        toset(var.worker_nodesets[*].name),
+      )) == 0
+      error_message = "Every worker NodeSet covered by worker_nodeset_ranges must exist in worker_nodesets."
+    }
+
+    precondition {
       condition = alltrue([
         for i, nodeset in var.worker_nodesets :
         !try(nodeset.local_nvme.enabled, false) ||
@@ -302,6 +358,17 @@ variable "login_on_worker_nodes" {
   description = "Whether login pods and populate-jail should use the worker k8sNodeFilterName instead of dedicated CPU node filters. Used by GB300 installations that do not create dedicated CPU login nodes and need ARM populate-jail."
   type        = bool
   default     = false
+}
+
+variable "populate_jail_node_filter_name" {
+  description = "Node filter used to populate the shared jail on a compatible CPU architecture. Null retains worker placement for login colocation and system placement otherwise."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.populate_jail_node_filter_name == null ? true : contains(["system", "login", "worker"], var.populate_jail_node_filter_name)
+    error_message = "populate_jail_node_filter_name must be system, login, worker, or null."
+  }
 }
 
 variable "login_sshd_config_map_ref_name" {
@@ -464,20 +531,13 @@ variable "nfs_node_group_enabled" {
 
 variable "nfs_in_k8s" {
   type = object({
-    enabled         = bool
-    version         = optional(string)
-    use_stable_repo = optional(bool, true)
-    size_gibibytes  = optional(number)
-    storage_class   = optional(string, "compute-csi-network-ssd-io-m3-ext4")
-    threads         = optional(number)
+    enabled        = bool
+    size_gibibytes = optional(number)
+    storage_class  = optional(string, "compute-csi-network-ssd-io-m3-ext4")
+    threads        = optional(number)
   })
   default = {
     enabled = false
-  }
-
-  validation {
-    condition     = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.version != null : true
-    error_message = "NFS version must be set."
   }
 
   validation {
@@ -519,12 +579,6 @@ variable "wait_for_nvidia_persistenced" {
   nullable    = false
 }
 
-variable "shared_memory_size_gibibytes" {
-  description = "Shared memory size for Slurm controller and worker nodes in GiB."
-  type        = number
-  default     = 64
-}
-
 # endregion Config
 
 # region Telemetry
@@ -533,6 +587,13 @@ variable "telemetry_enabled" {
   description = "Whether to enable telemetry."
   type        = bool
   default     = true
+}
+
+variable "prometheus_crds_enabled" {
+  description = "Install the Prometheus Operator CRDs and enable their use by Soperator when telemetry is enabled."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "dcgm_exporter_enabled" {
@@ -592,12 +653,14 @@ variable "opentelemetry_batch" {
 
   validation {
     condition = (
-      var.opentelemetry_batch == null ||
-      var.opentelemetry_batch.send_batch_size == null ||
-      var.opentelemetry_batch.send_batch_max_size == null ||
-      var.opentelemetry_batch.send_batch_max_size >= var.opentelemetry_batch.send_batch_size
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000) >=
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000)
     )
-    error_message = "opentelemetry_batch.send_batch_max_size must be greater than or equal to send_batch_size when both are set."
+    error_message = format(
+      "Effective opentelemetry_batch.send_batch_max_size (%s) must be greater than or equal to send_batch_size (%s).",
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000),
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000),
+    )
   }
 }
 
@@ -771,7 +834,7 @@ variable "nccl_inspector_profiling" {
     dump_dir = optional(string, "/opt/soperator-outputs/shared/nccl_profiles")
   })
   default = {
-    enabled = false
+    enabled = true
   }
   nullable = false
 }
@@ -931,8 +994,8 @@ variable "active_checks_scope" {
   description = "Scope of active health-checks. Defines what checks should run after the cluster is provisioned."
   default     = "prod_quick"
   validation {
-    condition     = contains(["prod_quick", "prod_acceptance", "essential", "skip_all"], var.active_checks_scope)
-    error_message = "active_checks_scope must be one of: prod_quick, prod_acceptance, essential, skip_all."
+    condition     = contains(["prod_quick", "prod_acceptance", "essential", "skip_all", "testing"], var.active_checks_scope)
+    error_message = "active_checks_scope must be one of: prod_quick, prod_acceptance, essential, skip_all, testing."
   }
 }
 # endregion ActiveChecks
@@ -942,17 +1005,17 @@ variable "active_checks_scope" {
 variable "worker_nodesets" {
   type = list(object({
     name                           = string
+    aggregate_slurm_nodesets       = optional(list(string), [])
     platform                       = string
     replicas                       = number
     max_unavailable                = string
     rolling_update_strategy        = optional(string, "slurmAwareRollingUpdate")
-    rack_number                    = optional(number)
-    nvl_instance_group_id          = optional(string)
     features                       = list(string)
     cpu_topology                   = map(number)
     gres_name                      = optional(string)
     gres_config                    = list(string)
     auto_resume                    = optional(bool, false)
+    auto_suspend_seconds           = optional(number)
     create_partition               = bool
     partition_topology             = string
     ephemeral_nodes                = optional(bool, false)
@@ -1001,6 +1064,17 @@ variable "worker_nodesets" {
   validation {
     condition = alltrue([
       for worker in var.worker_nodesets :
+      worker.auto_suspend_seconds == null || (
+        worker.auto_suspend_seconds >= 0 &&
+        floor(worker.auto_suspend_seconds) == worker.auto_suspend_seconds
+      )
+    ])
+    error_message = "worker_nodesets.auto_suspend_seconds must be null or a non-negative whole number."
+  }
+
+  validation {
+    condition = alltrue([
+      for worker in var.worker_nodesets :
       worker.persistent_volume_claim_retention_policy == null || (
         contains(["Retain", "Delete"], worker.persistent_volume_claim_retention_policy.when_deleted) &&
         contains(["Retain", "Delete"], worker.persistent_volume_claim_retention_policy.when_scaled)
@@ -1015,6 +1089,28 @@ variable "worker_nodesets" {
       contains([for topology in var.topology.topologies : topology.name], worker.partition_topology)
     ])
     error_message = "Each worker partition_topology must reference a topology created by Terraform."
+  }
+}
+
+variable "worker_nodeset_ranges" {
+  description = "Ranges of identically configured worker NodeSets to render as compact Helm values."
+  type = list(object({
+    name          = string
+    suffix        = string
+    first_ordinal = number
+    last_ordinal  = number
+  }))
+  default = []
+
+  validation {
+    condition = alltrue([
+      for nodeset_range in var.worker_nodeset_ranges :
+      floor(nodeset_range.first_ordinal) == nodeset_range.first_ordinal &&
+      floor(nodeset_range.last_ordinal) == nodeset_range.last_ordinal &&
+      nodeset_range.first_ordinal >= 0 &&
+      nodeset_range.last_ordinal >= nodeset_range.first_ordinal
+    ])
+    error_message = "worker_nodeset_ranges ordinals must be integers satisfying 0 <= first_ordinal <= last_ordinal."
   }
 }
 

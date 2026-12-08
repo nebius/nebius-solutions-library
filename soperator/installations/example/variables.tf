@@ -22,7 +22,7 @@ variable "iam_project_id" {
     error_message = "ID of the IAM project must start with `project-`."
   }
 }
-data "nebius_iam_v1_project" "this" {
+data "nebius_iam_v2_project" "this" {
   id = var.iam_project_id
 }
 
@@ -37,7 +37,7 @@ variable "iam_tenant_id" {
   }
 }
 
-data "nebius_iam_v1_tenant" "this" {
+data "nebius_iam_v2_tenant" "this" {
   id = var.iam_tenant_id
 }
 
@@ -102,6 +102,52 @@ variable "slurm_login_public_ip" {
   description = "Public or private ip for login node load balancer"
   type        = bool
   default     = true
+}
+
+variable "slurm_login_image_disk" {
+  description = "Per-login image-storage disk. Enabling it also enables Docker for login SSH sessions."
+  type = object({
+    enabled = optional(bool, false)
+    spec = optional(object({
+      size_gibibytes  = number
+      filesystem_type = string
+      disk_type       = string
+    }))
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = !var.slurm_login_image_disk.enabled || var.slurm_login_image_disk.spec != null
+    error_message = "slurm_login_image_disk.spec must be provided if enabled."
+  }
+
+  validation {
+    condition = var.slurm_login_image_disk.spec == null ? true : (
+      var.slurm_login_image_disk.spec.size_gibibytes > 0 &&
+      contains(["ext4", "xfs"], var.slurm_login_image_disk.spec.filesystem_type) &&
+      contains(["NETWORK_SSD_NON_REPLICATED", "NETWORK_SSD_IO_M3"], var.slurm_login_image_disk.spec.disk_type)
+    )
+    error_message = "Login image storage requires a positive size, ext4 or xfs, and NETWORK_SSD_NON_REPLICATED or NETWORK_SSD_IO_M3."
+  }
+}
+
+variable "slurm_login_user_isolation_enabled" {
+  description = "Enable per-user cgroup isolation for login SSH sessions. Required when the login image disk enables Docker."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "pam_slurm_adopt" {
+  description = "Require worker SSH sessions to join a running Slurm job, except for exempt users and groups."
+  type = object({
+    enabled       = optional(bool, false)
+    exempt_users  = optional(list(string), [])
+    exempt_groups = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
 }
 
 variable "tailscale_enabled" {
@@ -496,12 +542,15 @@ resource "terraform_data" "check_nfs" {
 }
 
 variable "nfs_in_k8s" {
-  description = "In-cluster NFS server and its dedicated single-node Kubernetes node group."
+  description = "In-cluster NFS server and its dedicated single-node Kubernetes node group. The NFS server version comes with the Soperator release."
   type = object({
     enabled = bool
     spec = optional(object({
-      version         = string
-      use_stable_repo = bool
+      # No longer supported. Declared only so that tfvars from older recipes fail with an explanation
+      # instead of having these values silently dropped.
+      version         = optional(string)
+      use_stable_repo = optional(bool)
+
       size_gibibytes  = number
       disk_type       = string
       filesystem_type = string
@@ -525,6 +574,16 @@ variable "nfs_in_k8s" {
   })
   default = {
     enabled = false
+  }
+
+  validation {
+    condition     = try(var.nfs_in_k8s.spec.version, null) == null
+    error_message = "nfs_in_k8s.spec.version is no longer supported: the NFS server version comes with the Soperator release. Remove it from your tfvars. If you need a specific version, set nfsServer.version in the soperator-fluxcd-values ConfigMap."
+  }
+
+  validation {
+    condition     = try(var.nfs_in_k8s.spec.use_stable_repo, null) == null
+    error_message = "nfs_in_k8s.spec.use_stable_repo is no longer supported: the NFS server is pulled from the same registry as Soperator, see slurm_operator_stable. Remove it from your tfvars."
   }
 
   validation {
@@ -625,6 +684,7 @@ variable "platform_cuda_versions" {
     cpu-e1         = "13.0.3"
     cpu-e2         = "13.0.3"
     cpu-d3         = "13.0.3"
+    cpu-g1         = "13.0.3"
     gpu-l40s-a     = "13.0.3"
     gpu-l40s-d     = "13.0.3"
     gpu-h100-sxm   = "13.0.3"
@@ -718,8 +778,11 @@ variable "slurm_operator_stable" {
 variable "slurm_nodesets_partitions" {
   description = <<-EOT
     Partition configuration for generated Slurm NodeSets.
-    slurm_nodeset_refs must reference generated Slurm NodeSet names. A non-GB worker keeps its Terraform worker nodeset name.
-    A GB300 worker nodeset expands into rack-scoped Slurm NodeSets named <name>-rack<rack>.
+    slurm_nodeset_refs must reference Slurm NodeSet names. A non-GB worker keeps its Terraform worker nodeset name.
+    A GB300 worker nodeset expands into rack-scoped Slurm NodeSets named <name>-rack<rack>, and an aggregate
+    Slurm NodeSet named <name> containing all of its racks. Reference <name> to follow racks being added or removed,
+    or <name>-rack<rack> to select specific racks.
+    Names listed in slurm_nodeset_workers[].aggregate_slurm_nodesets are aggregate Slurm NodeSets too.
     Users must not remove the "hidden" partition.
     Users can modify the "main" partition, but should not remove it (there must be at least one default partition).
     topology is required. Available topologies: flat is always present, tree-ib is present for GPU NodeSets, and block-nvl72 is present for GB300 NodeSets.
@@ -750,27 +813,27 @@ variable "slurm_nodesets_partitions" {
   }
 
   validation {
-    # Validate partition refs against generated Slurm NodeSet names, not raw
-    # Terraform worker nodeset names. Example: gpu-gb300 worker "primtrain" with
-    # size = 36 generates ["primtrain-rack0", "primtrain-rack1"];
-    # non-GB worker "worker" stays "worker".
+    # Validate partition refs against Slurm NodeSet names. Example: gpu-gb300
+    # worker "primtrain" with size = 36 generates ["primtrain-rack0", "primtrain-rack1"]
+    # and the aggregate "primtrain" containing both racks;
+    # non-GB worker "worker" stays "worker";
+    # aggregate_slurm_nodesets = ["gpu"] adds the aggregate "gpu".
     condition = length(setsubtract(
       toset(flatten([
         for p in var.slurm_nodesets_partitions : coalesce(p.slurm_nodeset_refs, [])
       ])),
-      toset(flatten([
-        for w in var.slurm_nodeset_workers :
-        w.resource.platform == "gpu-gb300" ? [
-          for rack in range(max(1, try(ceil(w.size / 18), 0))) : format(
-            "%s-rack%d",
-            w.name,
-            rack,
-          )
-        ] : [w.name]
-      ]))
+      toset(keys(local.slurm_nodeset_ref_members))
     )) == 0
 
-    error_message = "All slurm_nodesets_partitions[].slurm_nodeset_refs must reference generated Slurm NodeSet names. GB300 worker nodesets generate <name>-rack<rack> names; other worker nodesets use <name>."
+    error_message = format(
+      "All slurm_nodesets_partitions[].slurm_nodeset_refs must reference Slurm NodeSet names. GB300 worker nodesets generate <name> for all racks and <name>-rack<rack> for each rack; other worker nodesets use <name>; aggregate_slurm_nodesets entries are valid too. Unknown: %s.",
+      join(", ", setsubtract(
+        toset(flatten([
+          for p in var.slurm_nodesets_partitions : coalesce(p.slurm_nodeset_refs, [])
+        ])),
+        toset(keys(local.slurm_nodeset_ref_members))
+      )),
+    )
   }
 
   validation {
@@ -788,24 +851,30 @@ variable "slurm_nodesets_partitions" {
     )
   }
 
-  # A partition's member NodeSets are either all of them (is_all) or the listed refs.
-  # An unknown ref defaults to a platform that passes here: reporting it belongs to the
-  # slurm_nodeset_refs validation above, and indexing the map directly would abort this
-  # validation with a bare "Invalid index" before that message is ever printed.
+  # A partition's members are the generated NodeSets of all of them (is_all) or of the listed
+  # refs, with aggregate refs expanded, so an aggregate mixing platforms is caught too.
+  # Unknown refs expand to nothing: reporting them belongs to the slurm_nodeset_refs validation above.
+  # The expansion is inlined, as a local built from this variable would form a dependency cycle.
   validation {
     condition = alltrue([
       for p in var.slurm_nodesets_partitions : alltrue([
-        for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : p.slurm_nodeset_refs) :
-        startswith(lookup(local.nodeset_platform, ref, "gpu-"), "gpu-")
+        for member in distinct(flatten([
+          for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : coalesce(p.slurm_nodeset_refs, [])) :
+          lookup(local.slurm_nodeset_ref_members, ref, [])
+        ])) :
+        startswith(local.nodeset_platform[member], "gpu-")
       ]) if p.topology == "tree-ib"
     ])
     error_message = format(
       "Topology \"tree-ib\" requires every NodeSet in the partition to be a GPU NodeSet (platform gpu-*). Offending: %s. Select only the GPU NodeSets with slurm_nodeset_refs instead of is_all = true, or use topology = \"flat\".",
       join("; ", flatten([
         for p in var.slurm_nodesets_partitions : [
-          for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : p.slurm_nodeset_refs) :
-          "partition \"${p.name}\" includes \"${ref}\" (${lookup(local.nodeset_platform, ref, "?")})"
-          if !startswith(lookup(local.nodeset_platform, ref, "gpu-"), "gpu-")
+          for member in distinct(flatten([
+            for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : coalesce(p.slurm_nodeset_refs, [])) :
+            lookup(local.slurm_nodeset_ref_members, ref, [])
+          ])) :
+          "partition \"${p.name}\" includes \"${member}\" (${local.nodeset_platform[member]})"
+          if !startswith(local.nodeset_platform[member], "gpu-")
         ] if p.topology == "tree-ib"
       ])),
     )
@@ -814,17 +883,23 @@ variable "slurm_nodesets_partitions" {
   validation {
     condition = alltrue([
       for p in var.slurm_nodesets_partitions : alltrue([
-        for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : p.slurm_nodeset_refs) :
-        lookup(local.nodeset_platform, ref, local.gb300_platform) == local.gb300_platform
+        for member in distinct(flatten([
+          for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : coalesce(p.slurm_nodeset_refs, [])) :
+          lookup(local.slurm_nodeset_ref_members, ref, [])
+        ])) :
+        local.nodeset_platform[member] == local.gb300_platform
       ]) if p.topology == "block-nvl72"
     ])
     error_message = format(
       "Topology \"block-nvl72\" requires every NodeSet in the partition to be a GB300 NodeSet (platform gpu-gb300). Offending: %s. Select only the GB300 NodeSets with slurm_nodeset_refs instead of is_all = true, or use topology = \"flat\".",
       join("; ", flatten([
         for p in var.slurm_nodesets_partitions : [
-          for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : p.slurm_nodeset_refs) :
-          "partition \"${p.name}\" includes \"${ref}\" (${lookup(local.nodeset_platform, ref, "?")})"
-          if lookup(local.nodeset_platform, ref, local.gb300_platform) != local.gb300_platform
+          for member in distinct(flatten([
+            for ref in(p.is_all ? local.slurm_nodeset_workers[*].name : coalesce(p.slurm_nodeset_refs, [])) :
+            lookup(local.slurm_nodeset_ref_members, ref, [])
+          ])) :
+          "partition \"${p.name}\" includes \"${member}\" (${local.nodeset_platform[member]})"
+          if local.nodeset_platform[member] != local.gb300_platform
         ] if p.topology == "block-nvl72"
       ])),
     )
@@ -900,7 +975,7 @@ variable "slurm_nodeset_system" {
     }
     boot_disk = {
       type                 = "NETWORK_SSD"
-      size_gibibytes       = 128
+      size_gibibytes       = 192
       block_size_kibibytes = 4
     }
   }
@@ -992,7 +1067,7 @@ variable "slurm_nodeset_controller" {
     }
     boot_disk = {
       type                 = "NETWORK_SSD"
-      size_gibibytes       = 128
+      size_gibibytes       = 256
       block_size_kibibytes = 4
     }
   }
@@ -1012,7 +1087,8 @@ variable "slurm_nodeset_workers" {
     name = string
     size = number
     autoscaling = optional(object({
-      enabled  = optional(bool, true)
+      # Defaults to enabled for all platforms except gpu-gb300, which does not support autoscaling.
+      enabled  = optional(bool)
       min_size = optional(number, 0)
     }), {})
     resource = object({
@@ -1048,7 +1124,15 @@ variable "slurm_nodeset_workers" {
     extra_labels           = optional(map(string), {})
     placement_policy_nodes = optional(list(string))
     features               = optional(list(string))
-    auto_resume            = optional(bool)
+    # Aggregate Slurm NodeSets the nodes of this nodeset also belong to; partitions can reference them.
+    # GB300 nodesets always belong to the aggregate named after them.
+    aggregate_slurm_nodesets = optional(list(string), [])
+    auto_resume              = optional(bool)
+    # Idle seconds after which Slurm powers the nodes down; renders SuspendTime on the NodeSet's NodeName line,
+    # overriding the partition-level and global SuspendTime. 0 suspends idle nodes immediately.
+    # null omits the setting, so the partition-level, then the global SuspendTime applies.
+    # Requires ephemeral_nodes = true: Slurm never suspends nodes of other nodesets.
+    auto_suspend_seconds = optional(number)
     # Deprecated: Partition settings matter a lot, and it doesn't make sense to create partitions with default settings.
     create_partition               = optional(bool)
     ephemeral_nodes                = optional(bool, false)
@@ -1111,6 +1195,25 @@ variable "slurm_nodeset_workers" {
   validation {
     condition = alltrue([
       for worker in var.slurm_nodeset_workers :
+      worker.auto_suspend_seconds == null || (
+        worker.auto_suspend_seconds >= 0 &&
+        floor(worker.auto_suspend_seconds) == worker.auto_suspend_seconds
+      )
+    ])
+    error_message = "slurm_nodeset_workers.auto_suspend_seconds must be null or a non-negative whole number."
+  }
+
+  validation {
+    condition = alltrue([
+      for worker in var.slurm_nodeset_workers :
+      worker.auto_suspend_seconds == null || worker.ephemeral_nodes
+    ])
+    error_message = "slurm_nodeset_workers.auto_suspend_seconds requires ephemeral_nodes = true: Slurm never suspends nodes of other nodesets."
+  }
+
+  validation {
+    condition = alltrue([
+      for worker in var.slurm_nodeset_workers :
       worker.gpu_cluster == null || (
         length(try(trimspace(worker.gpu_cluster.id), "")) > 0 ||
         length(try(trimspace(worker.gpu_cluster.infiniband_fabric), "")) > 0
@@ -1152,6 +1255,25 @@ variable "slurm_nodeset_workers" {
   }
 
   validation {
+    # GB300 workers are generated as fixed-size, rack-scoped NVLink node groups,
+    # so node group autoscaling cannot be honored. Reject it explicitly instead
+    # of silently turning it off. Omitting autoscaling.enabled is fine: it
+    # resolves to false for GB300.
+    condition = alltrue([
+      for worker in var.slurm_nodeset_workers :
+      worker.resource.platform == "gpu-gb300" ? !try(worker.autoscaling.enabled == true, false) : true
+    ])
+    error_message = format(
+      "Autoscaling is not supported for gpu-gb300 worker nodesets: GB300 workers are provisioned as fixed-size, rack-scoped (%d nodes) NVLink node groups. Set autoscaling.enabled = false (or omit it) for worker nodeset(s): %s.",
+      local.gb300_nodes_per_nodegroup,
+      join(", ", [
+        for worker in var.slurm_nodeset_workers : worker.name
+        if worker.resource.platform == "gpu-gb300" && try(worker.autoscaling.enabled == true, false)
+      ]),
+    )
+  }
+
+  validation {
     # placement_policy_nodes is a per-worker list. In production it must be
     # absent or empty; non-production may pin node groups to provider nodes.
     condition = !var.production || alltrue([
@@ -1167,30 +1289,66 @@ variable "slurm_nodeset_workers" {
   }
 
   validation {
-    # Compare the set of generated worker NodeSet names with the full generated
+    # Compare the set of generated Slurm NodeSet names with the full generated
     # name list; a shorter distinct list means two inputs collide after
-    # expansion. Example collision: two non-GB workers named "worker" both
-    # generate "worker".
+    # expansion. Example collisions: two non-GB workers named "worker" both
+    # generate "worker"; a GB300 worker "worker" generates the aggregate
+    # "worker", which a non-GB worker "worker" would shadow.
     condition = length(distinct(flatten([
       for worker in var.slurm_nodeset_workers :
-      worker.resource.platform == "gpu-gb300" ? [
+      worker.resource.platform == "gpu-gb300" ? concat([worker.name], [
         for rack in range(max(1, try(ceil(worker.size / 18), 0))) : format(
           "%s-rack%d",
           worker.name,
           rack,
         )
-      ] : [worker.name]
+      ]) : [worker.name]
       ]))) == length(flatten([
       for worker in var.slurm_nodeset_workers :
-      worker.resource.platform == "gpu-gb300" ? [
+      worker.resource.platform == "gpu-gb300" ? concat([worker.name], [
         for rack in range(max(1, try(ceil(worker.size / 18), 0))) : format(
           "%s-rack%d",
           worker.name,
           rack,
         )
-      ] : [worker.name]
+      ]) : [worker.name]
     ]))
-    error_message = "All effective worker nodeset names must be unique. GB300 worker nodesets are named <name>-rack<rack>; other worker nodesets use <name>."
+    error_message = "All effective worker nodeset names must be unique. GB300 worker nodesets are named <name> (all racks) and <name>-rack<rack>; other worker nodesets use <name>."
+  }
+
+  validation {
+    # The aggregate Slurm NodeSet of a GB300 worker is named after it. Soperator accepts
+    # only lowercase alphanumerics and '-', starting and ending with an alphanumeric,
+    # up to 63 characters (Kubernetes DNS label rules), for aggregate names.
+    condition = alltrue([
+      for name in concat(
+        [for worker in var.slurm_nodeset_workers : worker.name if worker.resource.platform == "gpu-gb300"],
+        flatten(var.slurm_nodeset_workers[*].aggregate_slurm_nodesets),
+      ) :
+      can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", name)) && length(name) <= 63
+    ])
+    error_message = "GB300 worker nodeset names and aggregate_slurm_nodesets entries must consist of lowercase alphanumeric characters or '-', start and end with an alphanumeric character, and be at most 63 characters long."
+  }
+
+  validation {
+    # Soperator ignores an aggregate named like an existing Slurm NodeSet in favor of that
+    # NodeSet. Example: aggregate_slurm_nodesets = ["worker-rack0"] next to a GB300 worker
+    # "worker". Several nodesets may list the same aggregate, and it may be named like a
+    # GB300 worker to extend that worker's aggregate.
+    condition = length(setintersection(
+      toset(flatten(var.slurm_nodeset_workers[*].aggregate_slurm_nodesets)),
+      toset(flatten([
+        for worker in var.slurm_nodeset_workers :
+        worker.resource.platform == "gpu-gb300" ? [
+          for rack in range(max(1, try(ceil(worker.size / 18), 0))) : format(
+            "%s-rack%d",
+            worker.name,
+            rack,
+          )
+        ] : [worker.name]
+      ])),
+    )) == 0
+    error_message = "aggregate_slurm_nodesets entries must not match generated Slurm NodeSet names: <name>-rack<rack> of GB300 worker nodesets and <name> of other worker nodesets."
   }
 
   validation {
@@ -1337,21 +1495,32 @@ variable "slurm_nodeset_auto_resume" {
   default     = false
 }
 
+variable "slurm_login_on_worker_nodes" {
+  description = "Place GB300 login pods and populate-jail on workers instead of dedicated ARM login nodes, reserving worker capacity for login pods. null (default) colocates while the login platform (cpu-g1 by default) is not offered in the region; true/false forces either mode."
+  type        = bool
+  default     = null
+
+  validation {
+    condition     = !coalesce(var.slurm_login_on_worker_nodes, false) || anytrue([for worker in var.slurm_nodeset_workers : worker.resource.platform == "gpu-gb300"])
+    error_message = "Worker colocation (slurm_login_on_worker_nodes) is supported only for GB300 clusters."
+  }
+}
+
 variable "slurm_nodeset_login" {
-  description = "Configuration of Slurm Login node set. Login pod autoscaling is disabled by default. When enabled, its replica bounds override size for login pods."
+  description = "Configuration of Slurm Login node set. Omitted platform/preset resolve to cpu-g1/32vcpu-192gb for GB300 and cpu-d3/16vcpu-64gb otherwise. Login pod autoscaling is disabled by default; when enabled, its replica bounds override size."
   type = object({
     size               = number
     node_group_enabled = optional(bool, true)
     autoscaling = optional(object({
-      enabled                           = bool
+      enabled                           = optional(bool, false)
       min_size                          = optional(number, 1)
-      max_size                          = optional(number, 4)
+      max_size                          = optional(number, 10)
       target_cpu_utilization_percentage = optional(number, 70)
     }))
-    resource = object({
-      platform = string
-      preset   = string
-    })
+    resource = optional(object({
+      platform = optional(string)
+      preset   = optional(string)
+    }), {})
     boot_disk = optional(object({
       type                 = string
       size_gibibytes       = number
@@ -1361,14 +1530,11 @@ variable "slurm_nodeset_login" {
       size_gibibytes       = 256
       block_size_kibibytes = 4
     })
+    placement_policy_nodes = optional(list(string))
   })
   nullable = false
   default = {
     size = 1
-    resource = {
-      platform = "cpu-d3"
-      preset   = "16vcpu-64gb"
-    }
     boot_disk = {
       type                 = "NETWORK_SSD"
       size_gibibytes       = 256
@@ -1378,6 +1544,11 @@ variable "slurm_nodeset_login" {
   validation {
     condition     = var.slurm_nodeset_login.boot_disk.size_gibibytes >= 256
     error_message = "Boot disks for login nodes must be at least 256 GiB."
+  }
+  validation {
+    # The default platform depends on the workers, and preset names differ per platform.
+    condition     = var.slurm_nodeset_login.resource.preset == null || var.slurm_nodeset_login.resource.platform != null
+    error_message = "slurm_nodeset_login.resource.preset requires slurm_nodeset_login.resource.platform to be set too."
   }
   validation {
     condition     = var.slurm_nodeset_login.size >= 1
@@ -1418,14 +1589,14 @@ variable "gb300_login_pod_worker_reserve" {
 
   validation {
     condition = (
-      !anytrue([for worker in var.slurm_nodeset_workers : worker.resource.platform == "gpu-gb300"]) ||
+      !local.login_on_worker_nodes ||
       (
         var.gb300_login_pod_worker_reserve.cpu_cores > 0 &&
         var.gb300_login_pod_worker_reserve.memory_gibibytes > 0 &&
         var.gb300_login_pod_worker_reserve.ephemeral_storage_gibibytes > 0
       )
     )
-    error_message = "GB300 login pod worker reserve values must be greater than zero when GB300 workers are configured."
+    error_message = "GB300 login pod worker reserve values must be greater than zero whenever login pods run on workers, including automatic colocation (slurm_login_on_worker_nodes = null)."
   }
 }
 
@@ -1477,10 +1648,9 @@ resource "terraform_data" "check_slurm_nodeset_accounting" {
 
 resource "terraform_data" "check_slurm_nodeset" {
   for_each = merge({
-    "system"     = local.slurm_nodeset_system
-    "controller" = local.slurm_nodeset_controller
-    "login"      = var.slurm_nodeset_login
-    }, { for i, worker in var.slurm_nodeset_workers :
+    "system"                                        = local.slurm_nodeset_system
+    "controller"                                    = local.slurm_nodeset_controller
+    }, local.login_on_worker_nodes ? {} : { "login" = local.login_node_group }, { for i, worker in var.slurm_nodeset_workers :
     "worker_${i}" => worker
     },
     local.slurm_nodeset_nfs != null ? {
@@ -1548,6 +1718,13 @@ locals {
     for entry in local.slurm_worker_cpu_platform_entries :
     format("%s (%s) -> %s", entry.name, entry.platform, entry.cpu_platform)
   ])
+
+  slurm_login_cpu_platform = try(local.resources.login.cpu_platform, "")
+  populate_jail_cpu_platform = (
+    local.populate_jail_node_filter_name == "worker" ? try(local.slurm_worker_cpu_platforms[0], "") :
+    local.populate_jail_node_filter_name == "login" ? local.slurm_login_cpu_platform :
+    try(local.resources.system.cpu_platform, "")
+  )
 }
 
 resource "terraform_data" "check_slurm_worker_cpu_platform" {
@@ -1561,6 +1738,21 @@ resource "terraform_data" "check_slurm_worker_cpu_platform" {
       # worker nodesets must be binary-compatible.
       condition     = length(distinct(local.slurm_worker_cpu_platforms)) <= 1
       error_message = "Slurm worker nodesets must use the same CPU platform because they share one jail filesystem.\nConfigured CPU platforms:\n${local.slurm_worker_cpu_platform_message}"
+    }
+
+    precondition {
+      condition     = local.login_on_worker_nodes || alltrue([for architecture in local.slurm_worker_cpu_platforms : architecture == local.slurm_login_cpu_platform])
+      error_message = "Dedicated login nodes must use the same CPU platform as workers sharing the jail. Login: ${local.slurm_login_cpu_platform}.\nWorkers:\n${local.slurm_worker_cpu_platform_message}"
+    }
+
+    precondition {
+      condition     = alltrue([for architecture in local.slurm_worker_cpu_platforms : architecture == local.populate_jail_cpu_platform])
+      error_message = "The populate-jail target (${local.populate_jail_node_filter_name}, ${local.populate_jail_cpu_platform}) must match the workers' shared jail architecture."
+    }
+
+    precondition {
+      condition     = local.populate_jail_node_filter_name != "login" || local.login_node_group.node_group_enabled
+      error_message = "ARM jail population on dedicated login nodes requires slurm_nodeset_login.node_group_enabled = true. Use slurm_login_on_worker_nodes = true to retain GB300 worker colocation."
     }
   }
 }
@@ -1675,17 +1867,6 @@ variable "slurm_wait_for_nvidia_persistenced" {
   nullable    = false
 }
 
-variable "slurm_shared_memory_size_gibibytes" {
-  description = "Shared memory size for Slurm controller and worker nodes in GiB."
-  type        = number
-  default     = 1024
-
-  validation {
-    condition     = var.slurm_shared_memory_size_gibibytes > 0
-    error_message = "slurm_shared_memory_size_gibibytes must be greater than 0."
-  }
-}
-
 variable "slurm_topology_block_size" {
   description = <<EOL
     Base block size for Slurm topology/block topology plugin in number of nodes.
@@ -1705,6 +1886,13 @@ variable "telemetry_enabled" {
   description = "Whether to enable telemetry."
   type        = bool
   default     = true
+}
+
+variable "prometheus_crds_enabled" {
+  description = "Install the Prometheus Operator CRDs and enable their use by Soperator when telemetry is enabled."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "public_o11y_enabled" {
@@ -1776,12 +1964,14 @@ variable "opentelemetry_batch" {
 
   validation {
     condition = (
-      var.opentelemetry_batch == null ||
-      var.opentelemetry_batch.send_batch_size == null ||
-      var.opentelemetry_batch.send_batch_max_size == null ||
-      var.opentelemetry_batch.send_batch_max_size >= var.opentelemetry_batch.send_batch_size
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000) >=
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000)
     )
-    error_message = "opentelemetry_batch.send_batch_max_size must be greater than or equal to send_batch_size when both are set."
+    error_message = format(
+      "Effective opentelemetry_batch.send_batch_max_size (%s) must be greater than or equal to send_batch_size (%s).",
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000),
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000),
+    )
   }
 }
 
@@ -1859,7 +2049,7 @@ variable "nccl_inspector_profiling" {
     verbose  = optional(bool)
   })
   default = {
-    enabled = false
+    enabled = true
   }
   nullable = false
 }
@@ -1980,8 +2170,7 @@ variable "active_checks_scope" {
   description = "Scope of active checks. Defines what active checks should be checked during cluster bootstrap."
   default     = "essential"
   validation {
-    condition     = contains(["prod_quick", "prod_acceptance", "essential", "skip_all"], var.active_checks_scope)
-    error_message = "active_checks_scope must be one of: prod_quick, prod_acceptance, essential, skip_all."
+    condition     = contains(["prod_quick", "prod_acceptance", "essential", "skip_all", "testing"], var.active_checks_scope)
+    error_message = "active_checks_scope must be one of: prod_quick, prod_acceptance, essential, skip_all, testing."
   }
 }
-

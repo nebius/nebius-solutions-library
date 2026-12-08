@@ -54,6 +54,27 @@ variable "enable_egress_gateway" {
   default     = false
 }
 
+variable "enable_nat_gateway" {
+  description = "Create NAT gateway infrastructure for private Kubernetes nodes."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "nat_gateway" {
+  description = "Dedicated public gateway nodes and their fixed public IP pool. Reserve at least node_count + 1 IPs for upgrades."
+  type = object({
+    node_count          = optional(number, 2)
+    public_ip_pool_size = optional(number, 3)
+    nodes_platform      = optional(string, "cpu-d3")
+    nodes_preset        = optional(string, "4vcpu-16gb")
+    nodes_disk_type     = optional(string, "NETWORK_SSD")
+    nodes_disk_size     = optional(number, 128)
+  })
+  default  = {}
+  nullable = false
+}
+
 # K8s filestore
 variable "enable_filestore" {
   description = "Use Filestore."
@@ -140,6 +161,47 @@ variable "node_group_strategy" {
       setting == null || !(try(setting.count, null) != null && try(setting.percent, null) != null)
     ])
     error_message = "Set either count or percent for each node-group strategy setting, not both."
+  }
+}
+
+# Generic GPU node group reservation policy
+variable "gpu_nodes_reservation_policy" {
+  description = "Capacity reservation policy for generic GPU node groups (not CPU or GB300 groups). policy: AUTO | STRICT | FORBID; required when reservation_ids is non-empty. Null inherits provider default."
+  type = object({
+    policy          = optional(string)
+    reservation_ids = optional(list(string))
+  })
+  default = null
+
+  validation {
+    condition = var.gpu_nodes_reservation_policy == null ? true : (
+      var.gpu_nodes_reservation_policy.policy == null ? true : contains(
+        ["AUTO", "STRICT", "FORBID"], var.gpu_nodes_reservation_policy.policy
+      )
+    )
+    error_message = "policy must be one of: AUTO, STRICT, FORBID."
+  }
+
+  validation {
+    condition = var.gpu_nodes_reservation_policy == null ? true : (
+      length(coalesce(var.gpu_nodes_reservation_policy.reservation_ids, [])) == 0 ||
+      var.gpu_nodes_reservation_policy.policy != null
+    )
+    error_message = "Set policy to AUTO or STRICT when reservation_ids is non-empty."
+  }
+
+  # FORBID must not name any reservation (on-demand/PAYG only).
+  validation {
+    condition     = var.gpu_nodes_reservation_policy == null ? true : var.gpu_nodes_reservation_policy.policy != "FORBID" || length(coalesce(var.gpu_nodes_reservation_policy.reservation_ids, [])) == 0
+    error_message = "reservation_ids must be empty when policy = FORBID."
+  }
+
+  # No null or empty-string IDs; use [] for no reservations.
+  validation {
+    condition = var.gpu_nodes_reservation_policy == null ? true : alltrue([
+      for id in coalesce(var.gpu_nodes_reservation_policy.reservation_ids, []) : try(trimspace(id) != "", false)
+    ])
+    error_message = "reservation_ids must not contain null or empty strings; use [] for no reservations."
   }
 }
 
@@ -275,40 +337,6 @@ variable "gpu_nodes_preset" {
   default     = null
 }
 
-variable "gpu_nodes_reservation_policy" {
-  description = "Capacity Block Group reservation policy for GPU node groups. Use STRICT with reservation_ids to require specific reserved capacity."
-  type = object({
-    policy          = string
-    reservation_ids = optional(list(string))
-  })
-  default = null
-
-  validation {
-    condition = (
-      var.gpu_nodes_reservation_policy == null ||
-      contains(["AUTO", "FORBID", "STRICT"], var.gpu_nodes_reservation_policy.policy)
-    )
-    error_message = "gpu_nodes_reservation_policy.policy must be one of AUTO, FORBID, or STRICT."
-  }
-
-  validation {
-    condition = (
-      var.gpu_nodes_reservation_policy == null ||
-      var.gpu_nodes_reservation_policy.policy != "FORBID" ||
-      length(coalesce(var.gpu_nodes_reservation_policy.reservation_ids, [])) == 0
-    )
-    error_message = "gpu_nodes_reservation_policy.reservation_ids must be empty when policy is FORBID."
-  }
-
-  validation {
-    condition = (
-      var.gpu_nodes_reservation_policy == null ||
-      alltrue([for id in coalesce(var.gpu_nodes_reservation_policy.reservation_ids, []) : length(trimspace(id)) > 0])
-    )
-    error_message = "gpu_nodes_reservation_policy.reservation_ids cannot contain empty IDs."
-  }
-}
-
 variable "gb300" {
   description = <<-EOT
     Number of production GB300 racks. Each rack creates one fixed 18-node MK8s
@@ -316,12 +344,15 @@ variable "gb300" {
     boot_disk_size_gibibytes controls the network-backed boot disk size.
     Set local_nvme to true to pass through the host NVMe devices and combine
     them into kubelet ephemeral storage on each GB300 node.
+    Set dra to true to enable GPU DRA and install the NVIDIA DRA driver for
+    GPU ResourceClaims and ComputeDomains. Disabled by default.
     Set rack_count to zero to disable the GB300 path.
   EOT
   type = object({
     rack_count               = optional(number, 0)
     boot_disk_size_gibibytes = optional(number, 1024)
     local_nvme               = optional(bool, false)
+    dra                      = optional(bool, false)
   })
   default = {}
 
@@ -668,6 +699,18 @@ variable "gpu_nodes_preemptible" {
   default     = false
 }
 
+variable "gpu_nodes_spot_pricing_policy_id" {
+  description = "Optional pricing policy ID that caps the spot price for preemptible GPU nodes. Null follows the current spot price."
+  type        = string
+  default     = null
+  nullable    = true
+
+  validation {
+    condition     = var.gpu_nodes_spot_pricing_policy_id == null ? true : trimspace(var.gpu_nodes_spot_pricing_policy_id) != ""
+    error_message = "gpu_nodes_spot_pricing_policy_id must be null or a non-empty pricing policy ID."
+  }
+}
+
 variable "custom_driver" {
   description = "Use customized driver for the GPU Operator, e.g. to run Cuda 13 on H200"
   type        = bool
@@ -687,7 +730,7 @@ variable "filesystem_csi" {
     chart_version                       = optional(string, "0.1.5")
     image_repository                    = optional(string, "cr.nebius.cloud/mk8s/csi-mounted-fs-path")
     namespace                           = optional(string, "kube-system")
-    make_default_storage_class          = optional(bool, true)
+    make_default_storage_class          = optional(bool, false)
     previous_default_storage_class_name = optional(string, "compute-csi-default-sc")
   })
   default = {}

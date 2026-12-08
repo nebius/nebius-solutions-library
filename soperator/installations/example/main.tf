@@ -3,7 +3,7 @@ locals {
     system     = module.resources.by_platform[local.slurm_nodeset_system.resource.platform][local.slurm_nodeset_system.resource.preset]
     controller = module.resources.by_platform[local.slurm_nodeset_controller.resource.platform][local.slurm_nodeset_controller.resource.preset]
     workers    = [for worker in local.slurm_nodeset_workers : module.resources.by_platform[worker.resource.platform][worker.resource.preset]]
-    login      = module.resources.by_platform[var.slurm_nodeset_login.resource.platform][var.slurm_nodeset_login.resource.preset]
+    login      = module.resources.by_platform[local.login_node_group.resource.platform][local.login_node_group.resource.preset]
     accounting = local.slurm_nodeset_accounting != null ? module.resources.by_platform[local.slurm_nodeset_accounting.resource.platform][local.slurm_nodeset_accounting.resource.preset] : null
     nfs        = local.slurm_nodeset_nfs != null ? module.resources.by_platform[local.slurm_nodeset_nfs.resource.platform][local.slurm_nodeset_nfs.resource.preset] : null
   }
@@ -54,12 +54,25 @@ locals {
     local.gb300_platform,
   ])
 
-  # GB300 keeps slurm_nodeset_login.size non-zero in tfvars so Soperator still
-  # creates login pods, while Terraform skips the separate unused CPU login node
-  # group. Non-GB300 platforms keep the configured login node group behavior.
+  login_platform = coalesce(var.slurm_nodeset_login.resource.platform, local.gb300_enabled ? "cpu-g1" : "cpu-d3")
+
+  # GB300 login pods stay on workers until the login platform is offered in the
+  # region; an explicit true/false overrides this.
+  login_on_worker_nodes = coalesce(
+    var.slurm_login_on_worker_nodes,
+    local.gb300_enabled && !contains(try(module.resources.platform_regions[local.login_platform], []), var.region),
+  )
   login_node_group = merge(var.slurm_nodeset_login, {
-    node_group_enabled = local.gb300_enabled ? false : var.slurm_nodeset_login.node_group_enabled
+    node_group_enabled = local.login_on_worker_nodes ? false : var.slurm_nodeset_login.node_group_enabled
+    resource = {
+      platform = local.login_platform
+      preset   = coalesce(var.slurm_nodeset_login.resource.preset, local.gb300_enabled ? "32vcpu-192gb" : "16vcpu-64gb")
+    }
   })
+
+  # Pull the jail image on a node matching the workers' binary architecture.
+  # x86 clusters retain their historical system-node placement.
+  populate_jail_node_filter_name = local.login_on_worker_nodes ? "worker" : contains(local.slurm_worker_cpu_platforms, "arm64") ? "login" : "system"
 
   # Apply platform-specific local NVMe defaults while preserving explicit
   # true/false overrides from slurm_nodeset_workers.
@@ -72,6 +85,14 @@ locals {
         )
       })
       auto_resume = coalesce(nodeset.auto_resume, var.slurm_nodeset_auto_resume)
+      # GB300 workers are fixed-size rack groups; an explicit enabled = true is
+      # rejected by variable validation, so null resolves to false for GB300.
+      autoscaling = merge(nodeset.autoscaling, {
+        enabled = coalesce(
+          nodeset.autoscaling.enabled,
+          nodeset.resource.platform != local.gb300_platform,
+        )
+      })
     })
   ]
 
@@ -84,6 +105,9 @@ locals {
   # becomes [{ name = "worker-rack0", size = 10 }]. Size = 0 keeps a
   # zero-replica rack nodeset so Terraform can downscale the generated node
   # groups while the Slurm NodeSet remains addressable.
+  # aggregate_slurm_nodesets lists the aggregate Slurm NodeSets a generated NodeSet
+  # joins: user-defined ones and, for GB300, the input name, e.g. "worker" for both
+  # racks above.
   slurm_nodeset_workers = flatten([
     for nodeset in local.slurm_nodeset_workers_with_defaults :
     nodeset.resource.platform == local.gb300_platform ? [
@@ -93,22 +117,51 @@ locals {
           nodeset.name,
           rack,
         )
-        size                = min(local.gb300_nodes_per_nodegroup, nodeset.size - rack * local.gb300_nodes_per_nodegroup)
-        nodes_per_nodegroup = local.gb300_nodes_per_nodegroup
-        rack_number         = rack
+        aggregate_slurm_nodesets = distinct(concat([nodeset.name], nodeset.aggregate_slurm_nodesets))
+        size                     = min(local.gb300_nodes_per_nodegroup, nodeset.size - rack * local.gb300_nodes_per_nodegroup)
+        nodes_per_nodegroup      = local.gb300_nodes_per_nodegroup
       })
       ] : [merge(nodeset, {
         nodes_per_nodegroup = local.default_nodes_per_nodegroup
-        rack_number         = null
     })]
   ])
 
+  # Slurm NodeSets for complete GB300 racks have identical configuration. Keep
+  # the expanded list above for Mk8s resources and describe complete rack ranges
+  # separately so the Helm values do not duplicate the same configuration.
+  slurm_nodeset_worker_ranges = [
+    for nodeset in local.slurm_nodeset_workers_with_defaults : {
+      name          = nodeset.name
+      suffix        = "-rack"
+      first_ordinal = 0
+      last_ordinal  = floor(nodeset.size / local.gb300_nodes_per_nodegroup) - 1
+    }
+    if nodeset.resource.platform == local.gb300_platform && floor(nodeset.size / local.gb300_nodes_per_nodegroup) > 0
+  ]
+
   # Generated Slurm NodeSet name -> compute platform. The partition topology validations
-  # in variables.tf need to map a slurm_nodeset_refs entry back to the platform of the
-  # worker nodeset it was generated from.
+  # in variables.tf need to map a partition member back to the platform of the worker
+  # nodeset it was generated from.
   nodeset_platform = {
     for nodeset in local.slurm_nodeset_workers : nodeset.name => nodeset.resource.platform
   }
+
+  # Slurm NodeSet name a partition can reference -> generated Slurm NodeSets it contains.
+  # Generated names refer to themselves; aggregate names to every generated NodeSet joining
+  # them. Example: GB300 worker "worker" with 2 racks gives
+  # { "worker-rack0" = ["worker-rack0"], "worker-rack1" = ["worker-rack1"],
+  #   "worker" = ["worker-rack0", "worker-rack1"] }.
+  # Generated names are merged last, as Soperator prefers a NodeSet to an aggregate of the same name.
+  slurm_nodeset_ref_members = merge(
+    {
+      for aggregate in distinct(flatten(local.slurm_nodeset_workers[*].aggregate_slurm_nodesets)) :
+      aggregate => [
+        for nodeset in local.slurm_nodeset_workers : nodeset.name
+        if contains(nodeset.aggregate_slurm_nodesets, aggregate)
+      ]
+    },
+    { for nodeset in local.slurm_nodeset_workers : nodeset.name => [nodeset.name] },
+  )
 
   # NVMe device capacities are supplied in decimal GB because that is how the
   # hardware is advertised. Convert the per-nodeset total to GiB before using
@@ -127,7 +180,7 @@ locals {
 
   # Kubelet ephemeral storage uses the local NVMe array when enabled and the
   # boot disk otherwise. Apply the Kubernetes capacity coefficient and fixed
-  # reserve in either case, plus the login-pod reserve on GB300 workers.
+  # reserve in either case, plus login reserves only during worker colocation.
   worker_ephemeral_storage_capacity_gibibytes = [
     for i, worker in local.slurm_nodeset_workers : floor(
       (worker.local_nvme.enabled
@@ -136,34 +189,43 @@ locals {
       ) * module.resources.k8s_ephemeral_storage_coefficient
       -(worker.local_nvme.enabled ? local.local_nvme_capacity_gibibytes[i] * local.local_nvme_ephemeral_storage_reserve_coefficient : 0)
       -module.resources.k8s_ephemeral_storage_reserve.gibibytes
-      -(worker.resource.platform == local.gb300_platform ? var.gb300_login_pod_worker_reserve.ephemeral_storage_gibibytes : 0)
+      -(local.login_on_worker_nodes && worker.resource.platform == local.gb300_platform ? var.gb300_login_pod_worker_reserve.ephemeral_storage_gibibytes : 0)
     )
   ]
 
   # Terraform creates at most one topology of each supported type. Additional
   # custom topologies can only be supplied through Helm values overrides.
+  #
+  # The cluster-default topology drives Slurm node ranking (TopologyParam=BlockAsNodeRank,SwitchAsNodeRank)
+  # and serves partitions without an explicit topology.
+  # Pick the most specific topology the configured NodeSets support:
+  # - block-nvl72 when any GB300 NodeSet exists,
+  # - tree-ib for other GPU NodeSets,
+  # - flat for CPU-only clusters.
+  # gb300_enabled implies gpu_enabled, so exactly one topology is the default.
   slurm_named_topologies = concat(
     [{
       name            = "flat"
-      cluster_default = true
+      cluster_default = !local.gpu_enabled
       type            = "flat"
       block_sizes     = []
       nodeset_refs    = ["ALL"]
     }],
     local.gpu_enabled ? [{
       name            = "tree-ib"
-      cluster_default = false
+      cluster_default = !local.gb300_enabled
       type            = "tree"
       block_sizes     = []
       nodeset_refs    = ["ALL"]
     }] : [],
     local.gb300_enabled ? [{
       name            = "block-nvl72"
-      cluster_default = false
+      cluster_default = true
       type            = "block"
       block_sizes     = [coalesce(var.slurm_topology_block_size, local.gb300_nodes_per_nodegroup)]
+      # Aggregate Slurm NodeSet names, so the topology follows racks being added or removed.
       nodeset_refs = [
-        for nodeset in local.slurm_nodeset_workers : nodeset.name
+        for nodeset in local.slurm_nodeset_workers_with_defaults : nodeset.name
         if nodeset.resource.platform == local.gb300_platform
       ]
     }] : [],
@@ -209,7 +271,7 @@ locals {
         : min(nodeset.nodes_per_nodegroup, nodeset.size - subset * nodeset.nodes_per_nodegroup) # min=max
       )
       max_size               = nodeset.resource.platform == local.gb300_platform ? nodeset.size : max(1, min(nodeset.nodes_per_nodegroup, nodeset.size - subset * nodeset.nodes_per_nodegroup))
-      autoscaling            = nodeset.resource.platform == local.gb300_platform ? false : nodeset.autoscaling.enabled
+      autoscaling            = nodeset.autoscaling.enabled # Always false for GB300, see slurm_nodeset_workers_with_defaults.
       drain_timeout          = nodeset.drain_timeout
       resource               = nodeset.resource
       boot_disk              = nodeset.boot_disk
@@ -265,7 +327,7 @@ module "filesystem" {
     terraform_data.check_variables,
   ]
 
-  iam_project_id = data.nebius_iam_v1_project.this.id
+  iam_project_id = data.nebius_iam_v2_project.this.id
 
   k8s_cluster_name = local.k8s_cluster_name
 
@@ -332,7 +394,7 @@ module "nfs-server" {
 
   source = "../../../modules/nfs-server"
 
-  parent_id = data.nebius_iam_v1_project.this.id
+  parent_id = data.nebius_iam_v2_project.this.id
   subnet_id = data.nebius_vpc_v1_subnet.this.id
 
   platform      = var.nfs.spec.resource.platform
@@ -394,7 +456,7 @@ module "k8s" {
 
   source = "../../modules/k8s"
 
-  iam_project_id  = data.nebius_iam_v1_project.this.id
+  iam_project_id  = data.nebius_iam_v2_project.this.id
   vpc_subnet_id   = data.nebius_vpc_v1_subnet.this.id
   login_public_ip = var.slurm_login_public_ip
 
@@ -463,7 +525,7 @@ module "nvidia_operator_network" {
   source = "../../../modules/network-operator"
 
   cluster_id = module.k8s.cluster_id
-  parent_id  = data.nebius_iam_v1_project.this.id
+  parent_id  = data.nebius_iam_v2_project.this.id
 
 }
 
@@ -477,10 +539,10 @@ module "nvidia_operator_gpu" {
   source = "../../../modules/gpu-operator"
 
   cluster_id = module.k8s.cluster_id
-  parent_id  = data.nebius_iam_v1_project.this.id
+  parent_id  = data.nebius_iam_v2_project.this.id
 
   enable_dcgm_exporter        = var.dcgm_exporter_enabled == false && var.telemetry_enabled
-  enable_dcgm_service_monitor = var.dcgm_exporter_enabled == false && var.telemetry_enabled
+  enable_dcgm_service_monitor = var.dcgm_exporter_enabled == false && var.telemetry_enabled && var.prometheus_crds_enabled
   relabel_dcgm_exporter       = var.telemetry_enabled
 
 }
@@ -554,6 +616,17 @@ module "slurm" {
   }
   login_autoscaling = var.slurm_nodeset_login.autoscaling
 
+  login_image_storage = {
+    enabled = var.slurm_login_image_disk.enabled
+    spec = var.slurm_login_image_disk.enabled ? {
+      size_gibibytes     = var.slurm_login_image_disk.spec.size_gibibytes
+      filesystem_type    = var.slurm_login_image_disk.spec.filesystem_type
+      storage_class_name = replace("${local.storage_class_prefix}-${lower(var.slurm_login_image_disk.spec.disk_type)}-${lower(var.slurm_login_image_disk.spec.filesystem_type)}", "_", "-")
+    } : null
+  }
+  login_user_isolation_enabled = var.slurm_login_user_isolation_enabled
+  pam_slurm_adopt              = var.pam_slurm_adopt
+
   # Resolved tier (auto-derived from the worker count unless var.sizing_tier_override forces it).
   sizing_tier_override = module.sizing.sizing_tier
   # Per-component overrides on top of the tier (merged inside the module's size dispatch).
@@ -580,20 +653,20 @@ module "slurm" {
     worker = [for i, worker in local.slurm_nodeset_workers :
       {
         cpu_cores = local.resources.workers[i].cpu_cores - (
-          worker.resource.platform == local.gb300_platform ? var.gb300_login_pod_worker_reserve.cpu_cores : 0
+          local.login_on_worker_nodes && worker.resource.platform == local.gb300_platform ? var.gb300_login_pod_worker_reserve.cpu_cores : 0
         )
         memory_gibibytes = floor(local.resources.workers[i].memory_gibibytes) - (
-          worker.resource.platform == local.gb300_platform ? var.gb300_login_pod_worker_reserve.memory_gibibytes : 0
+          local.login_on_worker_nodes && worker.resource.platform == local.gb300_platform ? var.gb300_login_pod_worker_reserve.memory_gibibytes : 0
         )
         ephemeral_storage_gibibytes = local.worker_ephemeral_storage_capacity_gibibytes[i]
         gpus                        = local.resources.workers[i].gpus
       }
     ]
-    login = local.gb300_enabled ? var.gb300_login_pod_worker_reserve : {
+    login = local.login_on_worker_nodes ? var.gb300_login_pod_worker_reserve : {
       cpu_cores        = local.resources.login.cpu_cores
       memory_gibibytes = floor(local.resources.login.memory_gibibytes)
       ephemeral_storage_gibibytes = floor(
-        var.slurm_nodeset_login.boot_disk.size_gibibytes * module.resources.k8s_ephemeral_storage_coefficient
+        local.login_node_group.boot_disk.size_gibibytes * module.resources.k8s_ephemeral_storage_coefficient
         -module.resources.k8s_ephemeral_storage_reserve.gibibytes
       )
     }
@@ -639,12 +712,10 @@ module "slurm" {
   }
 
   nfs_in_k8s = {
-    enabled         = var.nfs_in_k8s.enabled
-    version         = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.version : null
-    use_stable_repo = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.use_stable_repo : null
-    size_gibibytes  = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.size_gibibytes : null
-    storage_class   = var.nfs_in_k8s.enabled ? replace("compute-csi-${lower(var.nfs_in_k8s.spec.disk_type)}-${lower(var.nfs_in_k8s.spec.filesystem_type)}", "_", "-") : null
-    threads         = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.threads : null
+    enabled        = var.nfs_in_k8s.enabled
+    size_gibibytes = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.size_gibibytes : null
+    storage_class  = var.nfs_in_k8s.enabled ? replace("compute-csi-${lower(var.nfs_in_k8s.spec.disk_type)}-${lower(var.nfs_in_k8s.spec.filesystem_type)}", "_", "-") : null
+    threads        = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.threads : null
   }
   nfs_node_group_enabled = local.slurm_nodeset_nfs != null
 
@@ -653,6 +724,7 @@ module "slurm" {
   rest_enabled                    = var.slurm_rest_enabled
   accounting_enabled              = var.accounting_enabled
   telemetry_enabled               = var.telemetry_enabled
+  prometheus_crds_enabled         = var.prometheus_crds_enabled
   dcgm_exporter_enabled           = var.dcgm_exporter_enabled
   public_o11y_enabled             = var.public_o11y_enabled
   soperator_notifier              = var.soperator_notifier
@@ -677,8 +749,8 @@ module "slurm" {
 
   use_default_apparmor_profile    = var.use_default_apparmor_profile
   worker_sshd_config_map_ref_name = var.slurm_worker_sshd_config_map_ref_name
-  login_on_worker_nodes           = local.gb300_enabled
-  shared_memory_size_gibibytes    = var.slurm_shared_memory_size_gibibytes
+  login_on_worker_nodes           = local.login_on_worker_nodes
+  populate_jail_node_filter_name  = local.populate_jail_node_filter_name
   wait_for_nvidia_persistenced    = var.slurm_wait_for_nvidia_persistenced
   slurm_custom_config_override    = var.slurm_custom_config_override
   slurm_partition_config_type     = var.slurm_partition_config_type
@@ -695,13 +767,12 @@ module "slurm" {
     config       = partition.config
   }]
   worker_nodesets = [for nodeset in local.slurm_nodeset_workers : {
-    name                    = nodeset.name
-    platform                = nodeset.resource.platform
-    replicas                = nodeset.size
-    max_unavailable         = "500"
-    rolling_update_strategy = nodeset.rolling_update_strategy
-    rack_number             = try(nodeset.rack_number, null)
-    nvl_instance_group_id   = try(nebius_compute_v1_nvl_instance_group.worker[nodeset.name].id, null)
+    name                     = nodeset.name
+    aggregate_slurm_nodesets = nodeset.aggregate_slurm_nodesets
+    platform                 = nodeset.resource.platform
+    replicas                 = nodeset.size
+    max_unavailable          = "500"
+    rolling_update_strategy  = nodeset.rolling_update_strategy
     features = concat(
       [
         provider::string-functions::snake_case(nodeset.resource.platform),
@@ -713,6 +784,7 @@ module "slurm" {
     gres_name                                = lookup(module.resources.gres_name_by_platform, nodeset.resource.platform, null)
     gres_config                              = lookup(module.resources.gres_config_by_platform, nodeset.resource.platform, null)
     auto_resume                              = nodeset.auto_resume
+    auto_suspend_seconds                     = nodeset.auto_suspend_seconds
     create_partition                         = nodeset.create_partition != null ? nodeset.create_partition : false
     partition_topology                       = nodeset.resource.platform == local.gb300_platform ? "block-nvl72" : startswith(nodeset.resource.platform, "gpu-") ? "tree-ib" : "flat"
     ephemeral_nodes                          = nodeset.ephemeral_nodes
@@ -739,6 +811,8 @@ module "slurm" {
       fabric = nodeset.gpu_cluster != null ? module.k8s.gpu_cluster_id_by_fabric[nodeset.gpu_cluster.infiniband_fabric] : "root"
     }
   }]
+
+  worker_nodeset_ranges = local.slurm_nodeset_worker_ranges
 
   topology = {
     topologies = local.slurm_named_topologies
