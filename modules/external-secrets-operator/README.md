@@ -93,7 +93,7 @@ assume any specific consumer.
 
 ## SecretStash authentication
 
-- For workload identity federation, set `chart_version` to `"2.10.0"` or a
+- For workload identity federation, set `chart_version` to `"2.15.0"` or a
   later supported release. Keep `install_crds = true` unless you already manage
   compatible CRDs separately. The
   [MK8s workload identity example](../external-secret-mysterybox/README.md#iam-workload-identity-federation-on-mk8s)
@@ -109,4 +109,4 @@ References:
 - External Secrets Operator getting started:
   <https://external-secrets.io/latest/introduction/getting-started/>
 - External Secrets Nebius MysteryBox provider:
-  <https://external-secrets.io/v2.10.0/provider/nebius-mysterybox/>
+  <https://github.com/external-secrets/external-secrets/blob/v2.15.0/docs/provider/nebius-mysterybox.md>

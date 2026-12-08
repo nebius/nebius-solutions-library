@@ -153,6 +153,24 @@ run "existing_store_requires_no_auth_inputs" {
   }
 }
 
+run "reject_workload_identity_for_existing_store" {
+  command = plan
+
+  variables {
+    create_secret_store = false
+    workload_identity = {
+      service_account_name   = "secretstash-reader"
+      iam_service_account_id = "serviceaccount-test"
+      token_request = {
+        controller_namespace            = "external-secrets"
+        controller_service_account_name = "controller"
+      }
+    }
+  }
+
+  expect_failures = [var.workload_identity]
+}
+
 run "reject_missing_credentials_key" {
   command = plan
 
@@ -199,6 +217,19 @@ run "reject_blank_workload_identity_name" {
     workload_identity = {
       service_account_name   = " "
       iam_service_account_id = "serviceaccount-test"
+    }
+  }
+
+  expect_failures = [var.workload_identity]
+}
+
+run "reject_malformed_iam_service_account_id" {
+  command = plan
+
+  variables {
+    workload_identity = {
+      service_account_name   = "secretstash-reader"
+      iam_service_account_id = "serviceaccount-9"
     }
   }
 

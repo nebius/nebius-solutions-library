@@ -65,12 +65,17 @@ variable "workload_identity" {
   default = null
 
   validation {
+    condition     = var.workload_identity == null || var.create_secret_store == true
+    error_message = "workload_identity requires create_secret_store = true. When using an existing store, configure workload identity on that store and leave workload_identity unset in this module."
+  }
+
+  validation {
     condition = var.workload_identity == null ? true : (
       try(trimspace(var.workload_identity.service_account_name) != "", false) &&
-      try(trimspace(var.workload_identity.iam_service_account_id) != "", false) &&
+      can(regex("^serviceaccount-[a-z][a-z0-9]{2,}$", trimspace(var.workload_identity.iam_service_account_id))) &&
       (var.workload_identity.service_account_namespace == null ? true : trimspace(var.workload_identity.service_account_namespace) != "")
     )
-    error_message = "workload_identity requires a non-empty Kubernetes service account name and Nebius IAM service account ID. If supplied, the service account namespace must also be non-empty."
+    error_message = "workload_identity requires a non-empty Kubernetes service account name and a valid Nebius IAM service account ID. If supplied, the service account namespace must also be non-empty."
   }
 
   validation {

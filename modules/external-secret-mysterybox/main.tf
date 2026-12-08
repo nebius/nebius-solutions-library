@@ -5,11 +5,7 @@ locals {
     : var.target_secret_name
   )
 
-  workload_identity_namespace = (
-    try(var.workload_identity.service_account_namespace, null) == null
-    ? var.namespace
-    : trimspace(var.workload_identity.service_account_namespace)
-  )
+  workload_identity_namespace = try(trimspace(var.workload_identity.service_account_namespace), var.namespace)
 
   secret_store_auth = merge(
     var.workload_identity == null ? {

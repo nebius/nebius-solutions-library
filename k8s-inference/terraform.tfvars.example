@@ -149,7 +149,7 @@ fleet = {
 
     # Optional SecretStash workload sync. Provision each IAM account in its target cluster's project
     # with mysterybox.payload-viewer on this exact secret. See docs/RELIABILITY.md.
-    # external_secrets_chart_version = "2.10.0"
+    # external_secrets_chart_version = "2.15.0"
     # workload_secrets = {
     #   app = {
     #     namespace = "models"

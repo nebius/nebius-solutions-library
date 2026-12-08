@@ -270,7 +270,7 @@ variable "fleet" {
       hf_token_env                   = optional(string, "HF_TOKEN")             # Hugging Face token for gated weights (seed-weights, runtimes); "" = off
       registry_credentials_env       = optional(string, "REGISTRY_CREDENTIALS") # JSON {"<host>": {"username": "...", "password": "..."}} for other private upstreams; "" = off
       mysterybox_credentials_secret  = optional(string)                         # pre-provisioned subject-credentials.json, per cluster
-      external_secrets_chart_version = optional(string, "2.2.0")                # explicitly pin 2.10.0 before starting federation
+      external_secrets_chart_version = optional(string, "2.2.0")                # explicitly pin 2.15.0 before starting federation
       workload_secrets = optional(map(object({
         namespace                  = string
         name                       = string
@@ -442,21 +442,21 @@ variable "fleet" {
   }
 
   validation {
-    condition     = contains(["2.2.0", "2.10.0"], var.fleet.secrets.external_secrets_chart_version)
-    error_message = "secrets.external_secrets_chart_version must be 2.2.0 or 2.10.0."
+    condition     = contains(["2.2.0", "2.15.0"], var.fleet.secrets.external_secrets_chart_version)
+    error_message = "secrets.external_secrets_chart_version must be 2.2.0 or 2.15.0."
   }
 
   validation {
-    condition = var.fleet.secrets.external_secrets_chart_version == "2.10.0" || alltrue([
+    condition = var.fleet.secrets.external_secrets_chart_version == "2.15.0" || alltrue([
       for w in values(var.fleet.secrets.workload_secrets) : length(w.federated_service_accounts) == 0
     ])
-    error_message = "Workload identity requires secrets.external_secrets_chart_version = \"2.10.0\"."
+    error_message = "Workload identity requires secrets.external_secrets_chart_version = \"2.15.0\"."
   }
 
   validation {
     condition = alltrue(flatten([
       for w in values(var.fleet.secrets.workload_secrets) : [
-        for target, account in w.federated_service_accounts : can(regex("^serviceaccount-[a-z0-9]+$", account)) && (
+        for target, account in w.federated_service_accounts : can(regex("^serviceaccount-[a-z][a-z0-9]{2,}$", account)) && (
           contains([for region, r in var.fleet.regions : coalesce(r.id, region)], target) ||
           (target == "control" && var.fleet.control_plane.dedicated)
         )
