@@ -1,6 +1,7 @@
 name: PR review automation
 
-# Reviews each qualifying pull request once and keeps one comment up to date.
+# Reviews each qualifying pull request and posts one comment per version of the code: a new
+# comment when new commits changed the code, the latest comment updated in place for the same code.
 # Skills, modules, settings and scripts are read from the base branch tip, never from
 # the PR's own changes, so a PR can't alter the rules it is judged by.
 
@@ -95,7 +96,7 @@ jobs:
         if: steps.review.outcome == 'success'
         run: python3 .github/pr-review/verify.py .review/out/comment.md
 
-      - name: Step 6, post or update the one comment
+      - name: Step 6, post a new comment for new code, or update the latest for the same code
         id: post
         if: steps.verify.outcome == 'success'
         env:
