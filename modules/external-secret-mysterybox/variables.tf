@@ -38,17 +38,53 @@ variable "api_domain" {
 }
 
 variable "service_account_credentials_secret_name" {
-  description = "Name of the Kubernetes Secret that stores Nebius service account credentials in Subject Credentials JSON format. Required when create_secret_store is true."
+  description = "Name of the Kubernetes Secret that stores Nebius service account credentials in Subject Credentials JSON format. Required when creating a store without workload_identity."
   type        = string
   default     = null
   nullable    = true
 }
 
 variable "service_account_credentials_secret_key" {
-  description = "Key inside the Kubernetes Secret that stores the Nebius service account credentials JSON. Required when create_secret_store is true."
+  description = "Key inside the Kubernetes Secret that stores the Nebius service account credentials JSON. Required when creating a store without workload_identity."
   type        = string
   default     = null
   nullable    = true
+}
+
+variable "workload_identity" {
+  description = "Opt-in Nebius IAM workload identity for a store created by this module. The Kubernetes service account namespace defaults to namespace. Requires ESO 2.10.0 or later, a federated credential, and TokenRequest permissions for ESO."
+  type = object({
+    service_account_name      = string
+    service_account_namespace = optional(string)
+    iam_service_account_id    = string
+    token_request = optional(object({
+      controller_namespace            = string
+      controller_service_account_name = string
+    }))
+  })
+  default = null
+
+  validation {
+    condition     = var.workload_identity == null || var.create_secret_store == true
+    error_message = "workload_identity requires create_secret_store = true. When using an existing store, configure workload identity on that store and leave workload_identity unset in this module."
+  }
+
+  validation {
+    condition = var.workload_identity == null ? true : (
+      try(trimspace(var.workload_identity.service_account_name) != "", false) &&
+      can(regex("^serviceaccount-[a-z][a-z0-9]{2,}$", trimspace(var.workload_identity.iam_service_account_id))) &&
+      (var.workload_identity.service_account_namespace == null ? true : trimspace(var.workload_identity.service_account_namespace) != "")
+    )
+    error_message = "workload_identity requires a non-empty Kubernetes service account name and a valid Nebius IAM service account ID. If supplied, the service account namespace must also be non-empty."
+  }
+
+  validation {
+    condition = try(var.workload_identity.token_request, null) == null ? true : (
+      try(trimspace(var.workload_identity.token_request.controller_namespace) != "", false) &&
+      try(trimspace(var.workload_identity.token_request.controller_service_account_name) != "", false)
+    )
+    error_message = "workload_identity.token_request requires a controller namespace and service account name."
+  }
 }
 
 variable "ca_provider_secret_name" {
