@@ -364,11 +364,263 @@ production path within the components validated for Grace ARM rack deployments.
 
 ### Nvidia Multi Instance GPU (MIG) configuration
 
+The current MIG path uses driverless GPU nodes so GPU Operator owns the NVIDIA
+driver, Container Toolkit, device plugin, and MIG Manager. Driverfull nodes use
+the MK8s-managed static device plugin and are supported for full-GPU workloads,
+but not for MIG in this recipe.
+
 ```hcl
 # MIG configuration
-mig_strategy = "single" # If set, possible values include 'single', 'mixed', 'none'
-mig_parted_config = "all-disabled" # If set, value will be checked against allowed for the selected 'gpu_nodes_platform'
+gpu_nodes_driverfull_image = false
+mig_strategy               = "mixed"
+mig_parted_config          = "all-1g.10gb"
+
+# Keep Toolkit's generated containerd drop-in compatible with the MK8s root
+# configuration and restart host containerd through systemd.
+gpu_operator_toolkit_config_source = "file"
+gpu_operator_toolkit_restart_mode  = "systemd"
 ```
+
+Changing between driverfull and driverless images updates the node template and
+rolls the GPU node group. Review the rollout strategy and available GPU capacity
+before applying that change. DRA is a separate allocation path and is not
+enabled by these settings.
+
+MK8s applies node-template labels only when it creates a Kubernetes Node; a
+later label change is not propagated to existing Nodes and does not by itself
+trigger a rollout. The recipe keeps that template label for newly created and
+autoscaled nodes, and also runs a Terraform-managed Kubernetes Job when
+the desired `mig_parted_config`, target node-group identities, or reconciler
+image changes. The Job invalidates the previous
+configuration state, applies the desired label to the existing GPU nodes, and
+waits up to 15 minutes for every selected node to report
+`nvidia.com/mig.config.state=success`. A failed or timed-out MIG configuration
+therefore fails the Terraform apply instead of reporting success after label
+delivery alone. The Job does not drain workloads or restart MIG Manager; prepare
+the affected GPUs before applying and inspect MIG Manager logs when convergence
+fails. The Compute instances are not replaced.
+
+The Job is a one-shot apply gate, not a health controller. Same-group node
+replacement and scale-out bootstrap from the node-template label and do not
+necessarily rerun a completed Job. Verify MIG state and device inventory on
+every new node before declaring the fleet ready. A Job identity change also
+reissues the profile request: drain affected GPU workloads before applying it.
+
+`mig_reconciler_kubectl_version` pins the Job's client image (default `1.35.0`,
+compatible with control planes 1.34–1.36). Override it when needed to remain
+within [Kubernetes' supported one-minor version skew](https://kubernetes.io/releases/version-skew-policy/#kubectl).
+When `k8s_version` is unset, verify the actual control-plane version yourself.
+
+To return partitioned GPUs to full-GPU operation, keep `mig_strategy = "mixed"`
+and set `mig_parted_config = null`. MIG Manager applies `all-disabled` and
+remains available to partition the GPUs again. Wait for every target node to
+report `nvidia.com/mig.config.state=success` and verify the device inventory
+before resuming workloads.
+
+### MIG and DRA allocation modes
+
+MIG and DRA are independent choices in this recipe. MIG controls whether and
+how physical GPUs are partitioned. DRA controls how Kubernetes advertises and
+allocates the resulting full GPUs or MIG devices.
+
+For generic GPU workers, set `gpu_nodes_driverfull_image = false` and
+`mig_strategy = "mixed"` in `terraform.tfvars`. Choose a row below. These
+examples use B300. On H100, use a supported H100 profile such as
+`"all-1g.10gb"`. GB300 racks have a separate `gb300.dra` setting.
+
+| Mode | `mig_parted_config` | `gpu_dra` | How a Pod requests a device |
+| --- | --- | --- | --- |
+| Full GPUs with the device plugin | `null` | `{ enabled = false }` | Set an `nvidia.com/gpu` limit. |
+| MIG only | `"all-1g.34gb"` | `{ enabled = false }` | Set a profile-specific limit, e.g. `nvidia.com/mig-1g.34gb`. |
+| DRA only | `null` | `{ enabled = true }` | Request a full GPU through the `gpu.nvidia.com` DeviceClass. |
+| MIG + DRA | `"all-1g.34gb"` | `{ enabled = true }` | Request a slice through the `mig.nvidia.com` DeviceClass. |
+
+With `mixed`, MIG Manager applies the selected geometry. A null profile
+means `all-disabled`, so full GPUs are available and MIG Manager stays ready
+for later profile changes. Heterogeneous layouts such as `all-balanced`
+require `mixed`. The `single` strategy requires uniform MIG devices.
+
+#### Changing an existing cluster
+
+| Change | Effect on existing GPU workers |
+| --- | --- |
+| Enable or disable DRA (including MIG-only ↔ MIG + DRA) | MK8s rolls the GPU node group because the instance template changes. Drain GPU consumers, release their claims and update workload requests for the destination allocator. A one-worker group with zero surge loses GPU capacity during replacement. |
+| Switch driverfull ↔ driverless | The image change rolls the GPU node group. Budget for replacement even if the node-group resource itself shows an in-place Terraform update. |
+| Change only the MIG profile with `mixed` retained (including DRA-only ↔ MIG + DRA) | MIG Manager reconfigures the existing GPUs in place. Drain GPU consumers and release affected claims first. Wait for MIG success on every node and verify the resulting inventory before resuming workloads. |
+
+When DRA is enabled, the legacy device plugin is not running and its extended
+resources (`nvidia.com/gpu` and `nvidia.com/mig-*`) have no usable allocatable
+capacity. Zero-valued resource keys may remain on a Node after plugin removal.
+The NVIDIA DRA chart can still create both `gpu.nvidia.com` and
+`mig.nvidia.com` DeviceClass objects. Their existence alone does not prove that
+matching devices are available: inspect `ResourceSlice` contents. DRA-only
+publishes full-GPU devices, while static MIG+DRA publishes MIG devices matching
+the applied geometry.
+
+For a DRA-only cluster that may later enable MIG, use `mig_strategy="mixed"`
+with `mig_parted_config=null`; Terraform applies `all-disabled`, and the DRA
+driver publishes full GPUs only after MIG Manager reports success. For MIG-only,
+leave `gpu_dra.enabled=false`; GPU Operator manages both the static geometry and
+the profile-specific device-plugin resources.
+
+#### H100 static MIG with DRA
+
+GPU Operator owns the driver, Container Toolkit, and MIG Manager. The NVIDIA
+DRA driver is the sole allocator; the legacy NVIDIA device plugin is disabled.
+Dynamic MIG reconfiguration is deliberately disabled so there is only one MIG
+geometry owner.
+
+```hcl
+gpu_nodes_driverfull_image = false
+gpu_nodes_platform         = "gpu-h100-sxm"
+# Leave null to retain the MK8s backend-selected version on an existing
+# cluster. If set explicitly, use 1.34 or a newer Kubernetes minor version.
+k8s_version                = null
+mig_strategy               = "mixed"
+mig_parted_config          = "all-1g.10gb"
+
+gpu_dra = {
+  enabled = true
+}
+```
+
+All DRA modes require an actual Kubernetes patch version of 1.34.2 or newer.
+The Nebius provider accepts a minor version such as `1.34` or `1.36`, while
+MK8s resolves it to a supported patch release. Leave `k8s_version` unset when
+retaining an existing backend-selected version; setting it explicitly can roll
+the control plane and node groups. Verify the deployed version separately.
+Terraform enables CDI,
+sets `template.gpu_settings.dra = true`, labels the GPU nodes for the DRA
+kubelet plugin, disables the legacy NVIDIA device plugin, and installs a pinned
+NVIDIA DRA driver chart.
+
+The DRA kubelet plugin selects nodes carrying
+`nvidia.com/dra-kubelet-plugin=true`. Whenever the recipe retains MIG Manager,
+Terraform also adds `nvidia.com/mig.config.state=success` to that selector,
+including full-GPU DRA with `mixed` and `all-disabled`. The additional gate
+prevents DRA from publishing a stale full-GPU inventory before MIG Manager
+finishes. When the MIG state leaves `success` during a later geometry change,
+the DaemonSet removes and recreates the node plugin after MIG converges, so a
+manual plugin restart is not part of the normal procedure.
+
+ComputeDomain support and NVIDIA DynamicMIG remain explicitly disabled in this
+recipe. ComputeDomain is a separate MNNVL/IMEX concern used by GB300-style
+workloads. DynamicMIG would transfer MIG geometry ownership to the DRA driver;
+it must not be enabled while GPU Operator MIG Manager owns static partitioning.
+
+Before submitting MIG workloads, check that each target node is Ready, reports
+`nvidia.com/mig.config.state=success`, and has a ready DRA kubelet plugin.
+Inspect the `gpu.nvidia.com` driver's ResourceSlices for the expected MIG
+profiles and device counts.
+
+Workloads must use DRA `ResourceClaim` or `ResourceClaimTemplate` objects and
+the `mig.nvidia.com` DeviceClass. For example, a workload needing four separate
+nominal 10 GB instances requests `count: 4` and selects profile `1g.10gb`.
+Each slice has its own memory. A workload that requests multiple slices must
+support using multiple devices.
+
+#### Select MIG devices by memory
+
+For Jobs and replicas that each need their own devices, prefer a
+`ResourceClaimTemplate`. Kubernetes creates a separate `ResourceClaim` for each
+Pod that references it. This template requests one existing MIG device by
+advertised capacity instead of naming its profile:
+
+```yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: mig-at-least-40gb
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: mig.nvidia.com
+            allocationMode: ExactCount
+            count: 1
+            selectors:
+              - cel:
+                  expression: >-
+                    device.capacity["gpu.nvidia.com"].memory.compareTo(quantity("40G")) >= 0
+```
+
+Create the template in the same namespace as the Job. The Job's Pod references
+the template, and its container references the Pod-local claim name `gpu`:
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mig-memory-example
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      resourceClaims:
+        - name: gpu
+          resourceClaimTemplateName: mig-at-least-40gb
+      containers:
+        - name: workload
+          image: your-registry/your-cuda-application:your-tag
+          resources:
+            claims:
+              - name: gpu
+```
+
+Replace the image with your application image compatible with the installed
+GPU driver. Each Pod gets its own claim and allocation; the generated claim is
+garbage-collected when its Pod is deleted, not merely when the Job completes.
+Use a direct `ResourceClaim` instead when you deliberately need a claim with an
+independent lifecycle or shared access across Pods. See the
+[Kubernetes DRA workload guide](https://v1-36.docs.kubernetes.io/docs/tasks/configure-pod-container/assign-resources/allocate-devices-dra/).
+
+Like a PVC, a `ResourceClaim` expresses what the workload needs rather than
+choosing a specific physical device. A template automates creating these
+requests; the DRA driver publishes `ResourceSlice` inventory automatically.
+Neither the template nor the claim creates GPU capacity or changes the configured static
+MIG layout.
+
+A minimum allows any larger matching device;
+a 20 GB minimum can therefore select a 40 GB slice. To require a 20–30 GB range, use:
+
+```text
+device.capacity["gpu.nvidia.com"].memory.compareTo(quantity("20G")) >= 0 &&
+device.capacity["gpu.nvidia.com"].memory.compareTo(quantity("30G")) < 0
+```
+
+`G` means decimal GB and `Gi` means binary GiB. Nominal profile names are not
+exact allocatable memory amounts: inspect the capacity advertised in
+`ResourceSlice` objects before choosing a threshold. A request stays Pending
+if too few available devices meet the threshold. For example, with `count: 2`
+and a `40G` minimum, each of the two devices must advertise at least `40G`.
+
+#### Driver and Operator versions
+
+The standalone NVIDIA DRA chart defaults to the pinned version `0.4.1`.
+The [Marketplace release resource](https://docs.nebius.com/terraform-provider/reference/resources/applications_v1alpha1_k8s_release)
+exposes no Operator/chart version selector. Its `sensitive.version` values
+digest only triggers configuration updates; it is not a software-version pin.
+Confirm the installed versions on a new cluster before treating it as the same
+configuration. Pinning operand image tags alone does not pin the Operator chart,
+CRDs or defaults. A directly managed Helm release is a separate installation
+path that requires its own ownership and lifecycle validation; do not enable
+`custom_driver` as a drop-in workaround for the combined MIG+DRA setup.
+
+Leave `test_mode=false` for MIG or DRA: the bundled NCCL test requests legacy
+full-GPU resources and is not a validation workload for either allocation mode.
+
+GPU Operator 26.7 adds a managed DRA workflow based on `GPUCluster`, which
+cannot coexist with `ClusterPolicy` and is not a supported in-place migration
+from this deployment. Its static-MIG and runtime ownership must be designed
+separately; changing a chart version alone does not implement that workflow.
+Creating a `GPUCluster` is opt-in. Check the compatibility of the GPU Operator
+and standalone DRA driver versions before upgrading.
+ComputeDomain support predates 26.7 and is disabled in this recipe. See the
+[26.7 DRA installation guide](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/dra-intro-install.html)
+and [version support matrix](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html).
 
 See [NVIDIA documentation for different MIG strategies](https://docs.nvidia.com/datacenter/cloud-native/kubernetes/latest/index.html#testing-with-different-strategies) and [MIG partitioning configurations for different GPU platforms](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/).
 

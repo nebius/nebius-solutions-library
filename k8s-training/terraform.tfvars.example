@@ -92,6 +92,13 @@ mk8s_cluster_public_endpoint = true # Set it to FALSE only in case if you've dep
 # mig_strategy =        # If set, possible values include 'single', 'mixed', 'none'
 # mig_parted_config =   # If set, value will be checked against allowed for the selected 'gpu_nodes_platform'
 
+# Optional B300 static MIG with DRA. Set gpu_nodes_platform = "gpu-b300-sxm"
+# and select the preset matching your allocation. Use driverless GPU nodes.
+# gpu_nodes_driverfull_image = false
+# mig_strategy               = "mixed"
+# mig_parted_config          = "all-1g.34gb"
+# gpu_dra                    = { enabled = true }
+
 # Observability by Nebius
 enable_nebius_o11y_agent = true # Enable or disable Nebius Observability Agent deployment with true or false
 enable_grafana           = true # Enable or disable Grafana® solution by Nebius with true or false
