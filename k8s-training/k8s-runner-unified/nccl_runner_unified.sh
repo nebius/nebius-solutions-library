@@ -352,7 +352,7 @@ MPIJOB_API_VERSION=$(kubectl get crd mpijobs.kubeflow.org -o jsonpath='{.spec.ve
 if [ -z "$MPIJOB_API_VERSION" ]; then
   echo "ERROR: mpijobs.kubeflow.org CRD not found on this cluster."
   echo "Install the MPI Operator first, e.g.:"
-  echo "  kubectl apply --server-side -k \"github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.6.0\""
+  echo "  kubectl apply --server-side -k \"github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.8.2\""
   exit 1
 fi
 echo "Detected MPIJob API version: $MPIJOB_API_VERSION"

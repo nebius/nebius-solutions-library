@@ -53,7 +53,7 @@ it fails to start.
 ```bash
 # 1. Install the MPI Operator if it isn't present (the runner tells you if not):
 kubectl apply --server-side -k \
-  "github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.6.0"
+  "github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.8.2"
 
 # 2. Find the node group ID with:
 kubectl get nodes -o custom-columns=\
