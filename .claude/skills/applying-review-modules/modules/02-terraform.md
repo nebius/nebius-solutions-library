@@ -8,7 +8,7 @@ applies_to: any added or changed `.tf`, `.tftpl` or `.tftest.hcl` file (TF-1 is 
 ## Allowed providers
 - `nebius/nebius`
 - Providers from the `hashicorp/` namespace
-- `gavinbunney/kubectl` (added by the leader 2026-12-08: the repository's examples and modules already use it)
+- `gavinbunney/kubectl`
 (Draft list: the leader corrects it.)
 
 ## Rules
