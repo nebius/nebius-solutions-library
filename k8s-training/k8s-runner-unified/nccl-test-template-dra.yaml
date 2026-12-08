@@ -84,8 +84,7 @@ spec:
                   - matchExpressions:
                       - key: nebius.com/node-group-id
                         operator: In
-                        values:
-                          - ${NODE_GROUP_ID}
+                        values: [${NODE_GROUP_VALUES}]
           # DRA: claim GPUs (and the ComputeDomain channel for cross-node NCCL)
           # instead of requesting nvidia.com/gpu from the device plugin.
           resourceClaims:
