@@ -23,6 +23,7 @@ def main():
                        "leave comments" if counts["suggestion"] else "approve")
     except (OSError, ValueError):
         pass
+    builtin = "ran" if os.path.isfile(".review/bundle/builtin-review.md") and os.path.getsize(".review/bundle/builtin-review.md") > 0 else "did not run"
     record = {
         "repo": os.environ.get("REPO", ""),
         "pr": os.environ.get("PR", ""),
@@ -32,6 +33,7 @@ def main():
         "reason": reason,
         "verdict": verdict,
         "findings": counts,
+        "builtin_review": builtin,
         "run_url": "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL", ""),
                                               os.environ.get("REPO", ""), os.environ.get("GITHUB_RUN_ID", "")),
         "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),

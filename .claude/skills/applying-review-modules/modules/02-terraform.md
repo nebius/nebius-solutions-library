@@ -1,6 +1,6 @@
 ---
 module: terraform
-applies_to: any added or changed `.tf` file
+applies_to: any added or changed `.tf`, `.tftpl` or `.tftest.hcl` file (TF-1 is judged on `.tf` files only, from the format-check report)
 ---
 
 # Terraform
@@ -8,6 +8,7 @@ applies_to: any added or changed `.tf` file
 ## Allowed providers
 - `nebius/nebius`
 - Providers from the `hashicorp/` namespace
+- `gavinbunney/kubectl` (added by the leader 2026-12-08: the repository's examples and modules already use it)
 (Draft list: the leader corrects it.)
 
 ## Rules
@@ -50,7 +51,7 @@ applies_to: any added or changed `.tf` file
 ### TF-6
 - level: warn
 - open: no
-- flag: a `provider "nebius"` block with an explicit `domain = "api.<geography>.nebius.cloud:443"`, or an endpoint built by interpolation from `var.region`. The provider resolves its own endpoint, and the global `api.nebius.cloud` is region-aware.
+- flag: a `provider "nebius"` block with an explicit `domain = "api.<geography>.nebius.cloud:443"`, or an endpoint built by interpolation from `var.region`. The provider resolves its own endpoint, and the global `api.nebius.cloud` is region-aware. An explicit `domain = "api.nebius.cloud"` (global, no region, no `:443`) is not a finding.
 - evidence: the `domain` or endpoint line.
 - fix: remove the override and let the provider resolve it.
 

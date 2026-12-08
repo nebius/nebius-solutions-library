@@ -19,9 +19,10 @@ permissions:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    # No job-wide token: GH_TOKEN is given only to the steps that read from or write to GitHub,
+    # so neither AI step ever holds it.
     env:
-      GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -40,6 +41,8 @@ jobs:
       - name: Step 2, read the PR changes
         id: collect
         if: steps.gate.outputs.decision == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash .github/pr-review/collect.sh
 
       - name: Install Terraform (for the format check only)
@@ -58,7 +61,17 @@ jobs:
         if: steps.gate.outputs.decision == 'review'
         run: npm install -g @anthropic-ai/claude-code
 
-      - name: Steps 3 to 5, review and write the comment (the only AI step)
+      - name: Step 3, Claude's built-in code review (read-only, no GitHub token, may fail)
+        id: builtin
+        if: steps.gate.outputs.decision == 'review'
+        continue-on-error: true
+        timeout-minutes: 9
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_API_KEY }}
+          ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
+        run: bash .github/pr-review/builtin_review.sh
+
+      - name: Steps 4 and 5, apply the library's rules on top and write the comment (the second AI step)
         id: review
         if: steps.gate.outputs.decision == 'review'
         env:
@@ -69,7 +82,7 @@ jobs:
           ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
         run: |
           mkdir -p .review/out
-          claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/." \
+          claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/; Claude's built-in code review result is there as builtin-review.md when it ran." \
             --max-turns 25 \
             --allowedTools "Read" "Grep" "Glob" "Skill" "Write(.review/out/**)" \
             --disallowedTools "Bash" "WebFetch" "WebSearch" "Edit"
@@ -82,6 +95,8 @@ jobs:
       - name: Step 6, post or update the one comment
         id: post
         if: steps.verify.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash .github/pr-review/post.sh .review/out/comment.md
 
       - name: Record the run
