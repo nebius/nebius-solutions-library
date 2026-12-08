@@ -429,7 +429,7 @@ Best practices:
 
 References:
 
-- [ESO chart security and rollout guidance](../../k8s-inference/docs/SECURITY.md#secretstash-and-eso)
+- [External Secrets Operator security best practices](https://external-secrets.io/latest/guides/security-best-practices/)
 - External Secrets Nebius MysteryBox provider:
   <https://github.com/external-secrets/external-secrets/blob/v2.15.0/docs/provider/nebius-mysterybox.md>
 - External Secrets API specification:

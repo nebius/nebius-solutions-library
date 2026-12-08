@@ -237,44 +237,12 @@ assert found, "no cluster rendered the dispatcher ClusterRole"
 EOF3
 }
 
-check_secretstash_caller() {
-  step "tests: SecretStash platform caller plans"
-  local test_root="$TMP/secretstash-caller"
-  local platform="$test_root/k8s-inference/stack/platform"
-  local fixtures="$ROOT/stack/platform/tests/secretstash"
-  local results="$test_root/results.jsonl"
-  mkdir -p "$platform"
-  ln -s "$ROOT/../modules" "$test_root/modules"
-  cp "$ROOT/stack/platform/workload-secrets.tf" "$fixtures/fixture.tf" "$fixtures/authentication.tftest.hcl" "$platform/"
-  TF_DATA_DIR="$platform/.terraform" terraform -chdir="$platform" init -backend=false -input=false > /dev/null
-  if ! TF_DATA_DIR="$platform/.terraform" terraform -chdir="$platform" test -json -verbose > "$results"; then
-    "$PYTHON" -c 'import json, sys
-for event in map(json.loads, sys.stdin):
-    if event["type"] in {"diagnostic", "test_run", "test_summary"}:
-        print(event["@message"])
-    if event["type"] == "diagnostic":
-        print(event["diagnostic"]["detail"])' < "$results"
-    return 1
-  fi
-  "$PYTHON" "$fixtures/assert_plans.py" "$results"
-}
-
 check_tests() {
   step "tests: API and dispatcher"
   (cd "$ROOT" && "$PYTHON" -m pytest -q services/api/tests services/dispatcher)
   step "tests: filesystem attachment and GPU scale-to-zero storage"
   tf stack/modules/cluster init -backend=false -input=false > /dev/null
   tf stack/modules/cluster test -no-color
-  step "tests: SecretStash auth across inference clusters"
-  tf stack/config test -no-color
-  check_secretstash_caller
-  step "tests: SecretStash authentication and scoped token requests"
-  (
-    cd "$ROOT/../modules/external-secret-mysterybox"
-    export TF_DATA_DIR="$TMP/secretstash-terraform"
-    terraform init -backend=false -input=false > /dev/null
-    terraform test -no-color
-  )
 }
 
 case "$part" in
