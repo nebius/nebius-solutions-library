@@ -65,6 +65,11 @@ NODE_GROUP_ID=mk8snodegroup-xxxxxxxxxxxxxxxxxx \
   ./nccl_runner_unified.sh
 #    -> results/nccl-<timestamp>/<test>-<hosts>.log  (raw NCCL output)
 #    -> results/nccl-<timestamp>/report.md           (auto-generated summary)
+
+#    GPUs split across multiple nodegroups? Pass them all (space- or comma-separated);
+#    the sweep then spans both groups (same cluster + same IB fabric assumed):
+NODE_GROUP_ID="mk8snodegroup-aaaa mk8snodegroup-bbbb" NCCL_HOSTS="1 2 4 8 16 32 50" \
+  ./nccl_runner_unified.sh
 ```
 
 Regenerate a report from existing logs at any time:
@@ -109,7 +114,7 @@ Top-of-script vars (several are also environment-overridable, so you don't edit 
 |---|---|---|
 | `NAMESPACE` | `nccl-tests` | Namespace to run in |
 | `IMAGE` | Nebius `nccl-tests` image (multi-arch) | Must be pullable on the cluster — env-overridable |
-| `NODE_GROUP_ID` | (placeholder) | **Set per cluster** — env-overridable |
+| `NODE_GROUP_ID` | (placeholder) | **Set per cluster** — env-overridable. Accepts **one or more** node-group IDs, space- or comma-separated (e.g. `NODE_GROUP_ID="grpA grpB"`), so a single NCCL test can span GPUs split across multiple nodegroups (e.g. a 400-GPU cluster of 2 nodegroups × 25 nodes). All given groups must be in the **same cluster and on the same InfiniBand fabric**, and are assumed to share the same GPU/CPU/IB layout (worker sizing + IB discovery use one representative node). A single ID behaves exactly as before. |
 | `NCCL_TRANSPORT` | `auto` | DRA/GB300 only: `auto` (MNNVL/NVLink) or `ib` (InfiniBand) |
 | `RESERVE_CPU_CORES` / `RESERVE_MEM_GI` | `4` / `50` | Headroom left for kubelet/daemonsets |
 | `MAX_LAUNCH_ATTEMPTS` | `6` | Retry budget for the transient launcher glitch |

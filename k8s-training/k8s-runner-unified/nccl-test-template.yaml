@@ -65,8 +65,7 @@ spec:
                   - matchExpressions:
                       - key: nebius.com/node-group-id
                         operator: In
-                        values:
-                          - ${NODE_GROUP_ID}
+                        values: [${NODE_GROUP_VALUES}]
           containers:
             - image: ${IMAGE}
               name: nccl-test

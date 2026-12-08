@@ -100,30 +100,63 @@ if [ -z "$NODE_GROUP_ID" ] || [[ "$NODE_GROUP_ID" == "<"* ]]; then
   echo "ERROR: set NODE_GROUP_ID in the environment or at the top of this script."
   echo "Find it with:"
   echo "  kubectl get nodes -o custom-columns='NAME:.metadata.name,GROUP:.metadata.labels.nebius\\.com/node-group-id'"
+  echo "One group, or several space-/comma-separated: NODE_GROUP_ID=\"grpA grpB\""
   exit 1
 fi
 
-echo "=== Detecting node capacity for node group $NODE_GROUP_ID ==="
+# NODE_GROUP_ID accepts ONE or MORE node-group IDs (space- or comma-separated) so a
+# single NCCL test can span GPUs split across multiple nodegroups (e.g. a 400-GPU
+# cluster of 2 nodegroups x 25 nodes). A single ID behaves exactly as before. Derive:
+#   NODE_GROUP_IDS[]   - the parsed list (validated per-group below)
+#   NODE_GROUP_VALUES  - a quoted YAML flow-list ("a", "b") for the affinity `In` values,
+#                        used by both the IB-discovery pod heredoc and the MPIJob templates.
+NODE_GROUP_IDS=()
+for _ng in ${NODE_GROUP_ID//,/ }; do [ -n "$_ng" ] && NODE_GROUP_IDS+=("$_ng"); done
+NODE_GROUP_VALUES=""
+for _ng in "${NODE_GROUP_IDS[@]}"; do
+  NODE_GROUP_VALUES="${NODE_GROUP_VALUES}${NODE_GROUP_VALUES:+, }\"${_ng}\""
+done
+export NODE_GROUP_VALUES
+
+echo "=== Detecting node capacity for node group(s): ${NODE_GROUP_IDS[*]} ==="
 # Count only nodes that can actually take work: Ready AND schedulable. A Cordoned
 # or NotReady node still carries the node-group label, so counting it would size a
 # host sweep the cluster can't place — the launcher never appears and watch_job
 # then burns the full timeout waiting for it.
+# Validate EACH given group individually and UNION the results, so a mistyped or
+# empty group fails loudly (naming the bad ID) instead of silently proceeding with
+# fewer hosts. The host-count cap below then uses the combined total across all groups.
 NODE_NAMES=()
-while read -r name ready unsched; do
-  [ -n "$name" ] || continue
-  [ "$ready" = "True" ] || continue
-  [ "$unsched" = "true" ] && continue
-  NODE_NAMES+=("$name")
-done < <(kubectl get nodes -l "nebius.com/node-group-id=$NODE_GROUP_ID" \
-  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{" "}{.spec.unschedulable}{"\n"}{end}')
+for _ng in "${NODE_GROUP_IDS[@]}"; do
+  _grp_names=()
+  while read -r name ready unsched; do
+    [ -n "$name" ] || continue
+    [ "$ready" = "True" ] || continue
+    [ "$unsched" = "true" ] && continue
+    _grp_names+=("$name")
+  done < <(kubectl get nodes -l "nebius.com/node-group-id=$_ng" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{" "}{.spec.unschedulable}{"\n"}{end}')
+  if [ "${#_grp_names[@]}" -eq 0 ]; then
+    echo "ERROR: node group '$_ng' has no Ready, schedulable nodes."
+    echo "(The group may not exist, or all its nodes are Cordoned/NotReady —"
+    echo " check: kubectl get nodes -l nebius.com/node-group-id=$_ng)"
+    exit 1
+  fi
+  NODE_NAMES+=("${_grp_names[@]}")
+done
 
-NODE_NAME="${NODE_NAMES[0]:-}"
-if [ -z "$NODE_NAME" ]; then
-  echo "ERROR: no Ready, schedulable nodes found for node-group-id=$NODE_GROUP_ID"
-  echo "(Nodes may be Cordoned or NotReady — check: kubectl get nodes -l nebius.com/node-group-id=$NODE_GROUP_ID)"
-  exit 1
-fi
+NODE_NAME="${NODE_NAMES[0]}"
 NODE_COUNT=${#NODE_NAMES[@]}
+
+# Worker sizing and IB discovery below use ONE representative node (NODE_NAME) and
+# assume every given group shares the same GPU/CPU/IB layout and sits on the same
+# cluster / InfiniBand fabric. Mixed-hardware or cross-fabric groups are NOT supported;
+# make that assumption explicit when more than one group is in play.
+if [ "${#NODE_GROUP_IDS[@]}" -gt 1 ]; then
+  echo "NOTE: ${#NODE_GROUP_IDS[@]} node groups (${NODE_GROUP_IDS[*]}) — ${NODE_COUNT} schedulable nodes total."
+  echo "      Worker sizing + IB discovery use one representative node (${NODE_NAME}) and ASSUME"
+  echo "      all groups share the same GPU/CPU/IB layout and the same InfiniBand fabric."
+fi
 
 # Drop any requested host counts that exceed the nodes actually in this group,
 # so the tool "just runs" on a 2-node cluster without hanging on unschedulable
@@ -202,7 +235,7 @@ echo "Node '$NODE_NAME' allocatable: ${ALLOC_CPU_CORES} CPU cores, ${ALLOC_MEM_G
 echo "Worker sizing: request=${WORKER_CPU} CPU / limit=${WORKER_CPU_LIMIT} CPU, memory=${WORKER_MEMORY}"
 echo ""
 
-echo "=== Discovering IB devices on node group $NODE_GROUP_ID ==="
+echo "=== Discovering IB devices on node group(s): ${NODE_GROUP_IDS[*]} ==="
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # Spin up a single throwaway pod on the target node group to inspect real IB hardware.
@@ -227,8 +260,7 @@ spec:
           - matchExpressions:
               - key: nebius.com/node-group-id
                 operator: In
-                values:
-                  - $NODE_GROUP_ID
+                values: [$NODE_GROUP_VALUES]
   containers:
     - name: ib-discovery
       image: $IMAGE
@@ -409,6 +441,7 @@ for HOST_NUM in "${HOSTS[@]}"; do
     UCX_NET_DEVICE="$UCX_NET_DEVICE" \
     NCCL_IB_HCA="$NCCL_IB_HCA" \
     NODE_GROUP_ID="$NODE_GROUP_ID" \
+    NODE_GROUP_VALUES="$NODE_GROUP_VALUES" \
     WORKER_REPLICAS="$HOST_NUM" \
     WORKER_CPU="$WORKER_CPU" \
     WORKER_CPU_LIMIT="$WORKER_CPU_LIMIT" \
