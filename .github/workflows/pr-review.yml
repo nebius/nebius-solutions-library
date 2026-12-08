@@ -1,7 +1,7 @@
 name: PR review automation
 
 # Reviews each qualifying pull request once and keeps one comment up to date.
-# Skills, modules, settings and scripts are read from the PR's BASE commit, never from
+# Skills, modules, settings and scripts are read from the base branch tip, never from
 # the PR's own changes, so a PR can't alter the rules it is judged by.
 
 on:
@@ -27,10 +27,12 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - name: Check out the base commit (never the PR's own changes)
+      - name: Check out the base branch tip (never the PR's own changes)
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          # The branch tip, not pull_request.base.sha: GitHub does not advance that value when the
+          # base branch moves, so it would pin the review to the rules of an older commit.
+          ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
           persist-credentials: false
 
