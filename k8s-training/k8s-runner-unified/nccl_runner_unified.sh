@@ -285,7 +285,14 @@ if [ -z "$ALL_DEVICES" ]; then
   exit 1
 fi
 
-ACTIVE_DEVICES=""
+# Keep only ports that are (a) InfiniBand + ACTIVE and (b) on the actual training
+# fabric. "InfiniBand + ACTIVE" alone only proves a port is UP — a cluster can have
+# extra active IB ports on a separate mgmt/storage network (observed on B300: 4 ports
+# on one partition + 8 on another). So for each active port we also record its port-1
+# default partition key (pkey) HERE, while the discovery pod is still up; the fabric is
+# then selected below as the pkey the MAJORITY of active ports share. Nothing about the
+# pkey value, port names, or port counts is hardcoded — it generalises to any layout.
+ACTIVE_DEV_ARR=(); ACTIVE_PKEY_ARR=()
 for dev in $ALL_DEVICES; do
   INFO=$(kubectl exec -n "$NAMESPACE" ib-discovery -- ibv_devinfo -d "$dev" 2>/dev/null)
   # ibv_devinfo prints "link_layer: InfiniBand" and "state: PORT_ACTIVE (4)".
@@ -293,9 +300,13 @@ for dev in $ALL_DEVICES; do
   LINK_LAYER=$(echo "$INFO" | awk '$1=="link_layer:"{print $2; exit}')
   STATE=$(echo "$INFO" | awk '$1=="state:"{sub(/^PORT_/,"",$2); print $2; exit}')
   if [ "$LINK_LAYER" == "InfiniBand" ] && [ "$STATE" == "ACTIVE" ]; then
-    ACTIVE_DEVICES="${ACTIVE_DEVICES}${ACTIVE_DEVICES:+,}${dev}"
+    # Port-1 default partition key from sysfs; empty string if unreadable.
+    PKEY=$(kubectl exec -n "$NAMESPACE" ib-discovery -- cat "/sys/class/infiniband/$dev/ports/1/pkeys/0" 2>/dev/null | tr -d '[:space:]')
+    ACTIVE_DEV_ARR+=("$dev")
+    ACTIVE_PKEY_ARR+=("$PKEY")
   fi
 done
+ACTIVE_DEVICES=$(IFS=,; echo "${ACTIVE_DEV_ARR[*]:-}")
 
 # While the discovery pod is still up, grab CPU topology from the SAME node so
 # process binding can be computed instead of hardcoded. The old template used
@@ -313,11 +324,63 @@ if [ -z "$ACTIVE_DEVICES" ]; then
   exit 1
 fi
 
-NCCL_IB_HCA="$ACTIVE_DEVICES"
-FIRST_DEVICE=$(echo "$ACTIVE_DEVICES" | cut -d',' -f1)
+# --- Select the training fabric by MAJORITY partition key ---
+# Group active ports by pkey and keep the majority group: the real training fabric
+# always has more ports than any single stray mgmt/storage network. Both NCCL_IB_HCA
+# and UCX_NET_DEVICE then derive from the SAME filtered list (UCX = its first entry),
+# so UCX can no longer land on an off-fabric port like mlx5_0.
+#   - all ports share one pkey (normal case, e.g. H200) -> keep all, no change.
+#   - clear majority (even with 3+ distinct pkeys)       -> keep the majority group.
+#   - tie for the top (no clear majority)                -> fail loudly, don't guess.
+#   - no pkey readable at all                            -> keep all active + warn.
+FABRIC_DEVICES=""
+READABLE_PKEYS=0
+for _pk in "${ACTIVE_PKEY_ARR[@]}"; do [ -n "$_pk" ] && READABLE_PKEYS=$((READABLE_PKEYS+1)); done
+
+if [ "$READABLE_PKEYS" -eq 0 ]; then
+  echo "WARNING: could not read a partition key for any active IB port"
+  echo "         (/sys/class/infiniband/<dev>/ports/1/pkeys/0 unreadable) — keeping ALL"
+  echo "         active ports without a fabric check. Verify the fabric manually."
+  FABRIC_DEVICES="$ACTIVE_DEVICES"
+else
+  # count ports per distinct non-empty pkey, highest count first
+  PKEY_COUNTS=$(for _pk in "${ACTIVE_PKEY_ARR[@]}"; do [ -n "$_pk" ] && echo "$_pk"; done | sort | uniq -c | sort -rn)
+  echo "Active IB port partition-key breakdown (count pkey):"
+  echo "$PKEY_COUNTS" | sed 's/^/    /'
+  TOP_COUNT=$(echo "$PKEY_COUNTS" | awk 'NR==1{print $1}')
+  TOP_PKEY=$(echo "$PKEY_COUNTS" | awk 'NR==1{print $2}')
+  SECOND_COUNT=$(echo "$PKEY_COUNTS" | awk 'NR==2{print $1}')
+  if [ -n "$SECOND_COUNT" ] && [ "$TOP_COUNT" -eq "$SECOND_COUNT" ]; then
+    echo "ERROR: cannot pick the training fabric — the top partition keys are TIED (${TOP_COUNT} ports each)."
+    echo "No single majority fabric; refusing to guess on this run. Breakdown above."
+    echo "Resolve by setting NCCL_IB_HCA + UCX_NET_DEVICES explicitly for the intended"
+    echo "fabric, or check the cluster's InfiniBand partition layout."
+    exit 1
+  fi
+  # keep active ports whose pkey == the majority (discovery order preserved);
+  # drop off-fabric and pkey-unreadable ports, naming what was dropped.
+  DROPPED=""
+  for _i in "${!ACTIVE_DEV_ARR[@]}"; do
+    if [ "${ACTIVE_PKEY_ARR[$_i]}" = "$TOP_PKEY" ]; then
+      FABRIC_DEVICES="${FABRIC_DEVICES}${FABRIC_DEVICES:+,}${ACTIVE_DEV_ARR[$_i]}"
+    else
+      DROPPED="${DROPPED}${DROPPED:+ }${ACTIVE_DEV_ARR[$_i]}(pkey=${ACTIVE_PKEY_ARR[$_i]:-unreadable})"
+    fi
+  done
+  echo "Training-fabric partition key: ${TOP_PKEY} (shared by the majority of active ports)"
+  [ -n "$DROPPED" ] && echo "Excluded off-fabric / pkey-unreadable ports: ${DROPPED}"
+fi
+
+if [ -z "$FABRIC_DEVICES" ]; then
+  echo "ERROR: no training-fabric IB devices selected (active were: $ACTIVE_DEVICES)."
+  exit 1
+fi
+
+NCCL_IB_HCA="$FABRIC_DEVICES"
+FIRST_DEVICE=$(echo "$FABRIC_DEVICES" | cut -d',' -f1)
 UCX_NET_DEVICE="${FIRST_DEVICE}:1"
 
-echo "Discovered active IB devices: $NCCL_IB_HCA"
+echo "Selected training-fabric IB devices: $NCCL_IB_HCA"
 echo "Using UCX_NET_DEVICES: $UCX_NET_DEVICE"
 echo ""
 

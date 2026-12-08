@@ -21,9 +21,16 @@ runs `all_reduce` + `alltoall` over both NVLink (single-node) and InfiniBand
 
 1. **Node capacity** — allocatable CPU / memory / GPU → worker resource sizing
    (`allocatable − RESERVE_*`).
-2. **IB devices** — a throwaway pod runs `ibv_devinfo`; only ports that are
-   `link_layer: InfiniBand` **and** `state: PORT_ACTIVE` are kept, giving the real
-   `NCCL_IB_HCA` list (e.g. B300 → `mlx5_4…11`, H200 → `mlx5_0…7`).
+2. **IB devices** — a throwaway pod runs `ibv_devinfo`; ports that are
+   `link_layer: InfiniBand` **and** `state: PORT_ACTIVE` are kept, then narrowed to the
+   training fabric by **majority partition key (pkey)**. A cluster can expose extra
+   active IB ports on a *separate* network (mgmt/storage) — e.g. B300 has `mlx5_0–3` on
+   one pkey and the `mlx5_4–11` training fabric on another — and the fabric is taken to
+   be whichever pkey the majority of active ports share (no hardcoded pkey, port range,
+   or name pattern). **Both** `NCCL_IB_HCA` and `UCX_NET_DEVICES` derive from that
+   filtered list, so UCX can no longer land on an off-fabric port (the B300 bug). A near-
+   even split with no majority fails loudly rather than guessing; an all-one-pkey cluster
+   (e.g. H200 → `mlx5_0…7`) keeps every port, so single-fabric nodes are unchanged.
 3. **CPU topology** — `nproc` + NUMA node count + GPU count are used to compute the
    process binding: `pe = CPUs / GPUs`, `procs_per_numa = GPUs / NUMA`, rendered as
    `--map-by ppr:${procs_per_numa}:numa:pe=${pe} -bind-to hwthread`. Falls back to
