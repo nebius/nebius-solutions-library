@@ -82,7 +82,8 @@ jobs:
           ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
         run: |
           mkdir -p .review/out
-          claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/; Claude's built-in code review result is there as builtin-review.md when it ran." \
+          ls -la .review/bundle
+          claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/ and holds exactly these files: $(ls .review/bundle | tr '\n' ' '). Claude's built-in code review result is builtin-review.md when it ran. Read each file by its exact path; never conclude a file is missing from a directory search." \
             --max-turns 25 \
             --allowedTools "Read" "Grep" "Glob" "Skill" "Edit(.review/out/**)" \
             --disallowedTools "Bash" "WebFetch" "WebSearch"
