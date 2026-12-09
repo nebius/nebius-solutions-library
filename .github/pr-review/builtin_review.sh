@@ -41,7 +41,8 @@ timeout "$limit_seconds" claude -p "/code-review $target" \
     "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git merge-base:*)" \
     "Bash(git rev-parse:*)" "Bash(git ls-tree:*)" \
   --disallowedTools "Write" "Edit" "NotebookEdit" "WebFetch" "WebSearch" \
-    "Bash(git * --output*)" "Bash(gh:*)" "Bash(curl:*)" "Bash(wget:*)" \
+    "Bash(git * --output*)" "Bash(git * --no-index*)" "Bash(gh:*)" "Bash(curl:*)" "Bash(wget:*)" \
+  --settings '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}' \
   > "$raw" 2> .review/builtin-review.err
 status=$?
 
@@ -52,5 +53,11 @@ if [ "$status" -ne 0 ] || [ ! -s "$raw" ] || ! grep -q '[^[:space:]]' "$raw"; th
 fi
 head -c "$max_chars" "$raw" > "$out"
 rm -f "$raw"
+# A result that holds the API key (or a piece of it) is dropped, never passed on.
+if ! LEAK_CHECK_VALUE="${ANTHROPIC_API_KEY:-}" python3 .github/pr-review/leak_check.py "$out"; then
+  rm -f "$out"
+  echo "built-in review dropped: its result may contain part of the API key"
+  exit 0
+fi
 echo "built-in review saved: $(wc -c < "$out" | tr -d ' ') characters"
 exit 0

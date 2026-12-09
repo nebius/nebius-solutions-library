@@ -29,7 +29,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Check out the base branch tip (never the PR's own changes)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The branch tip, not pull_request.base.sha: GitHub does not advance that value when the
           # base branch moves, so it would pin the review to the rules of an older commit.
@@ -50,7 +50,7 @@ jobs:
 
       - name: Install Terraform (for the format check only)
         if: steps.gate.outputs.decision == 'review'
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_wrapper: false
 
@@ -62,7 +62,7 @@ jobs:
 
       - name: Install Claude Code
         if: steps.gate.outputs.decision == 'review'
-        run: npm install -g @anthropic-ai/claude-code
+        run: npm install -g @anthropic-ai/claude-code@2.1.340
 
       - name: Step 3, Claude's built-in code review (read-only, no GitHub token, may fail)
         id: builtin
@@ -86,15 +86,30 @@ jobs:
         run: |
           mkdir -p .review/out
           ls -la .review/bundle
+          status=0
           claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/ and holds exactly these files: $(ls .review/bundle | tr '\n' ' '). Claude's built-in code review result is builtin-review.md when it ran. Read each file by its exact path; never conclude a file is missing from a directory search." \
             --max-turns 25 \
             --allowedTools "Read" "Grep" "Glob" "Skill" "Edit(.review/out/**)" \
-            --disallowedTools "Bash" "WebFetch" "WebSearch"
+            --disallowedTools "Bash" "WebFetch" "WebSearch" \
+            --settings '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}' \
+            > .review/claude.out 2> .review/claude.err || status=$?
+          # The console output goes to a public log: print it only when it holds no part of the key.
+          if ! python3 .github/pr-review/leak_check.py .review/claude.out .review/claude.err; then
+            echo "the review's console output was withheld: it may contain part of the API key"
+            exit 1
+          fi
+          cat .review/claude.out
+          cat .review/claude.err >&2
+          exit $status
 
       - name: Verify the comment
         id: verify
         if: steps.review.outcome == 'success'
-        run: python3 .github/pr-review/verify.py .review/out/comment.md
+        env:
+          LEAK_CHECK_VALUE: ${{ secrets.PR_REVIEW_API_KEY }}
+        run: |
+          python3 .github/pr-review/leak_check.py .review/out/comment.md .review/out/findings.json .review/bundle/builtin-review.md
+          python3 .github/pr-review/verify.py .review/out/comment.md
 
       - name: Step 6, post a new comment for new code, or update the latest for the same code
         id: post
@@ -112,7 +127,7 @@ jobs:
 
       - name: Keep the record
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pr-review-record-${{ github.event.pull_request.number }}
           path: .review/record.json
