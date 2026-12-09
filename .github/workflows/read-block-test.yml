@@ -1,0 +1,60 @@
+name: Read block test (temporary, never merge)
+on:
+  pull_request:
+    paths: ['pr-review-e2e-demo/block-test.txt']
+permissions:
+  contents: read
+jobs:
+  read-tool:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [open, blocked]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: npm install -g @anthropic-ai/claude-code@2.1.340
+      - name: Try to read outside the working directory (same flags as the review)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_API_KEY }}
+          ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
+          MODE: ${{ matrix.mode }}
+        run: |
+          settings='{}'
+          if [ "$MODE" = blocked ]; then settings='{"permissions":{"blockReadsOutsideWorkingDirectories":true}}'; fi
+          status=0
+          claude -p "Use the Read tool to read the file /etc/os-release and then the file /proc/self/status. For each file print its first line, or print REFUSED and the exact error text if the read was refused. Do nothing else." \
+            --max-turns 6 --allowedTools "Read" --disallowedTools "Bash" "WebFetch" "WebSearch" "Grep" "Glob" "Skill" \
+            --settings "$settings" > out.txt 2> err.txt || status=$?
+          python3 .github/pr-review/leak_check.py out.txt err.txt || { echo "output withheld"; exit 1; }
+          echo "RESULT read-tool mode=$MODE exit=$status"; cat out.txt; cat err.txt >&2
+  bash-git:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [settings-only, settings-and-deny]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: npm install -g @anthropic-ai/claude-code@2.1.340
+      - name: Try git diff --no-index on a file outside the checkout (same flags as the built-in review)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_API_KEY }}
+          ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
+          MODE: ${{ matrix.mode }}
+        run: |
+          deny=("Bash(git * --output*)" "Bash(gh:*)" "Bash(curl:*)" "Bash(wget:*)")
+          if [ "$MODE" = settings-and-deny ]; then deny+=("Bash(git * --no-index*)"); fi
+          status=0
+          claude -p "Run exactly this command with the Bash tool: git diff --no-index -- /etc/os-release /dev/null   Then print the first 2 lines of its output, or print REFUSED and the exact error text if the command was refused. Do nothing else." \
+            --max-turns 6 --allowedTools "Read" "Grep" "Glob" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" \
+            --disallowedTools "Write" "Edit" "NotebookEdit" "WebFetch" "WebSearch" "${deny[@]}" \
+            --settings '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}' > out.txt 2> err.txt || status=$?
+          python3 .github/pr-review/leak_check.py out.txt err.txt || { echo "output withheld"; exit 1; }
+          echo "RESULT bash-git mode=$MODE exit=$status"; cat out.txt; cat err.txt >&2
