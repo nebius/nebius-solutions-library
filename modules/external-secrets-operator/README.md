@@ -93,16 +93,29 @@ assume any specific consumer.
 
 ## SecretStash authentication
 
-- For workload identity federation, set `chart_version` to `"2.15.0"` or a
-  later supported release. Keep `install_crds = true` unless you already manage
-  compatible CRDs separately. The
-  [MK8s workload identity example](../external-secret-mysterybox/README.md#iam-workload-identity-federation-on-mk8s)
-  configures IAM trust and grants TokenRequest permissions for a specific service
-  account.
-- The default chart version is still `2.2.0`. Credentials-based deployments
-  can keep using their existing bootstrap Secret. Create that Secret out of band
-  so the Nebius service account credentials stay out of Terraform state. See the
-  [credentials-based setup](../external-secret-mysterybox/README.md#service-account-credentials).
+For federation, add these settings to your operator module call. ESO introduced
+SecretStash workload identity in `2.10.0`. The walkthrough uses `2.15.0` with
+its matching CRDs and turns off the controller's cluster-wide TokenRequest grant.
+If the release serves other token-based stores, grant their scoped permissions
+**before** changing the shared release. Preserve any other Helm values your release uses.
+
+```hcl
+chart_version = "2.15.0"
+install_crds  = true
+values = [yamlencode({
+  rbac = { serviceAccountTokenCreate = false }
+})]
+```
+
+In the secret sync module, set `workload_identity.token_request` to the actual
+controller namespace and ServiceAccount so ESO can request a token for the
+named reader. If another tool manages the CRDs, update them through that tool.
+[MK8s workload identity quickstart](../external-secret-mysterybox/README.md#iam-workload-identity-federation-on-mk8s)
+
+The default chart version is still `2.2.0`. Credentials-based deployments can
+keep their existing release and bootstrap Secret. Create the Secret outside
+Terraform to keep the private key out of state.
+[Credentials quickstart](../external-secret-mysterybox/README.md#service-account-credentials)
 
 References:
 

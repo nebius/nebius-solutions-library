@@ -6,12 +6,14 @@ locals {
   )
 
   workload_identity_namespace = try(trimspace(var.workload_identity.service_account_namespace), var.namespace)
+  credentials_secret_name     = try(trimspace(var.service_account_credentials_secret_name), "")
+  credentials_secret_key      = try(trimspace(var.service_account_credentials_secret_key), "")
 
   secret_store_auth = merge(
     var.workload_identity == null ? {
       serviceAccountCredsSecretRef = {
-        name = var.service_account_credentials_secret_name != null ? trimspace(var.service_account_credentials_secret_name) : ""
-        key  = var.service_account_credentials_secret_key != null ? trimspace(var.service_account_credentials_secret_key) : ""
+        name = local.credentials_secret_name
+        key  = local.credentials_secret_key
       }
     } : {},
     var.workload_identity != null ? {
@@ -114,15 +116,14 @@ resource "kubectl_manifest" "secret_store" {
   lifecycle {
     precondition {
       condition = var.workload_identity != null || (
-        try(trimspace(var.service_account_credentials_secret_name) != "", false) &&
-        try(trimspace(var.service_account_credentials_secret_key) != "", false)
+        local.credentials_secret_name != "" && local.credentials_secret_key != ""
       )
       error_message = "service_account_credentials_secret_name and service_account_credentials_secret_key must be set when creating a store without workload_identity."
     }
 
     precondition {
       condition = var.workload_identity == null || (
-        var.service_account_credentials_secret_name == null && var.service_account_credentials_secret_key == null
+        local.credentials_secret_name == "" && local.credentials_secret_key == ""
       )
       error_message = "Set either workload_identity or the credentials Secret inputs when creating a store."
     }

@@ -59,6 +59,24 @@ run "namespaced_workload_identity" {
   }
 }
 
+run "workload_identity_with_blank_credentials" {
+  command = plan
+
+  variables {
+    workload_identity = {
+      service_account_name   = "secretstash-reader"
+      iam_service_account_id = "serviceaccount-test"
+    }
+    service_account_credentials_secret_name = ""
+    service_account_credentials_secret_key  = " \t "
+  }
+
+  assert {
+    condition     = toset(keys(yamldecode(kubectl_manifest.secret_store[0].yaml_body).spec.provider.nebiusmysterybox.auth)) == toset(["workloadIdentity"])
+    error_message = "A wrapper forwarding blank credentials must render only workload identity authentication."
+  }
+}
+
 run "scope_managed_token_requests_to_one_service_account" {
   command = plan
 
@@ -181,6 +199,28 @@ run "reject_missing_credentials_key" {
   expect_failures = [kubectl_manifest.secret_store]
 }
 
+run "reject_blank_credentials_name" {
+  command = plan
+
+  variables {
+    service_account_credentials_secret_name = " "
+    service_account_credentials_secret_key  = "subject-credentials.json"
+  }
+
+  expect_failures = [kubectl_manifest.secret_store]
+}
+
+run "reject_blank_credentials_key" {
+  command = plan
+
+  variables {
+    service_account_credentials_secret_name = "nebius-credentials"
+    service_account_credentials_secret_key  = ""
+  }
+
+  expect_failures = [kubectl_manifest.secret_store]
+}
+
 run "reject_mixed_authentication" {
   command = plan
 
@@ -191,6 +231,35 @@ run "reject_mixed_authentication" {
     }
     service_account_credentials_secret_name = "nebius-credentials"
     service_account_credentials_secret_key  = "subject-credentials.json"
+  }
+
+  expect_failures = [kubectl_manifest.secret_store]
+}
+
+run "reject_workload_identity_with_credentials_name_only" {
+  command = plan
+
+  variables {
+    workload_identity = {
+      service_account_name   = "secretstash-reader"
+      iam_service_account_id = "serviceaccount-test"
+    }
+    service_account_credentials_secret_name = "nebius-credentials"
+    service_account_credentials_secret_key  = " "
+  }
+
+  expect_failures = [kubectl_manifest.secret_store]
+}
+
+run "reject_workload_identity_with_credentials_key_only" {
+  command = plan
+
+  variables {
+    workload_identity = {
+      service_account_name   = "secretstash-reader"
+      iam_service_account_id = "serviceaccount-test"
+    }
+    service_account_credentials_secret_key = "subject-credentials.json"
   }
 
   expect_failures = [kubectl_manifest.secret_store]
