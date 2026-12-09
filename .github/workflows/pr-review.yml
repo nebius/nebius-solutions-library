@@ -1,17 +1,17 @@
 name: PR review automation
 
+# TEST-BRANCH VARIANT. It triggers on pull_request, so it runs from the PR's merge commit and uses
+# the repository-level secret. It exists only to test the review before the production variant
+# (pr-review.yml: pull_request_target, environment `pr-review`) is merged into main, because a
+# pull_request_target workflow only runs from the default branch. Retire it after that.
+
 # Reviews each qualifying pull request and posts one comment per version of the code: a new
 # comment when new commits changed the code, the latest comment updated in place for the same code.
 # Skills, modules, settings and scripts are read from the base branch tip, never from
 # the PR's own changes, so a PR can't alter the rules it is judged by.
-#
-# The trigger is pull_request_target, so GitHub runs the workflow file from the base branch, not
-# from the PR: a PR cannot edit this file to get at the API key. The key is an environment secret
-# of the `pr-review` environment, which only allows runs from `main` and the test branch.
-# No PR code is ever checked out or run: the PR is read as data (a diff and file contents).
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
@@ -26,7 +26,6 @@ jobs:
   review:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: pr-review
     # No job-wide token: GH_TOKEN is given only to the steps that read from or write to GitHub,
     # so neither AI step ever holds it.
     env:
