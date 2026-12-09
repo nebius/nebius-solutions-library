@@ -189,6 +189,45 @@ run "reject_workload_identity_for_existing_store" {
   expect_failures = [var.workload_identity]
 }
 
+run "reject_null_namespace_and_target" {
+  command = plan
+
+  variables {
+    namespace                               = null
+    target_secret_name                      = null
+    service_account_credentials_secret_name = "nebius-credentials"
+    service_account_credentials_secret_key  = "subject-credentials.json"
+  }
+
+  expect_failures = [var.namespace, var.target_secret_name]
+}
+
+run "reject_empty_namespace_and_target" {
+  command = plan
+
+  variables {
+    namespace                               = ""
+    target_secret_name                      = ""
+    service_account_credentials_secret_name = "nebius-credentials"
+    service_account_credentials_secret_key  = "subject-credentials.json"
+  }
+
+  expect_failures = [var.namespace, var.target_secret_name]
+}
+
+run "reject_whitespace_namespace_and_target" {
+  command = plan
+
+  variables {
+    namespace                               = " \t "
+    target_secret_name                      = " \t "
+    service_account_credentials_secret_name = "nebius-credentials"
+    service_account_credentials_secret_key  = "subject-credentials.json"
+  }
+
+  expect_failures = [var.namespace, var.target_secret_name]
+}
+
 run "reject_missing_credentials_key" {
   command = plan
 

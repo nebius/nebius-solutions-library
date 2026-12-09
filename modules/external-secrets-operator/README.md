@@ -2,7 +2,9 @@
 # NOTE: This is a module and should not be run manually or standalone
 #####################################################################
 
-Installs the External Secrets Operator into a Kubernetes cluster with Helm.
+Installs External Secrets Operator (ESO) through Terraform's Helm provider. Run
+`terraform apply` from the configuration that owns the release. Applications
+on a cluster with an existing ESO installation can reuse that release.
 
 Use this module when workloads in the cluster need to consume Kubernetes
 Secrets that are synced from an external system such as Nebius MysteryBox.
@@ -110,12 +112,12 @@ values = [yamlencode({
 In the secret sync module, set `workload_identity.token_request` to the actual
 controller namespace and ServiceAccount so ESO can request a token for the
 named reader. If another tool manages the CRDs, update them through that tool.
-[MK8s workload identity quickstart](../external-secret-mysterybox/README.md#iam-workload-identity-federation-on-mk8s)
+[MK8s workload identity quickstart](../external-secret-mysterybox/quickstarts/workload-identity.md)
 
 The default chart version is still `2.2.0`. Credentials-based deployments can
 keep their existing release and bootstrap Secret. Create the Secret outside
 Terraform to keep the private key out of state.
-[Credentials quickstart](../external-secret-mysterybox/README.md#service-account-credentials)
+[Credentials quickstart](../external-secret-mysterybox/quickstarts/service-account-key.md)
 
 References:
 

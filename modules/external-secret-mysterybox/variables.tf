@@ -1,6 +1,11 @@
 variable "namespace" {
   description = "Namespace where the ExternalSecret target Secret will be created."
   type        = string
+
+  validation {
+    condition     = try(trimspace(var.namespace) != "", false)
+    error_message = "namespace must be a non-blank Kubernetes namespace name."
+  }
 }
 
 variable "create_namespace" {
@@ -110,6 +115,11 @@ variable "external_secret_name" {
 variable "target_secret_name" {
   description = "Name of the Kubernetes Secret that External Secrets should keep reconciled from MysteryBox."
   type        = string
+
+  validation {
+    condition     = try(trimspace(var.target_secret_name) != "", false)
+    error_message = "target_secret_name must be a non-blank Kubernetes Secret name."
+  }
 }
 
 variable "mysterybox_secret_id" {
