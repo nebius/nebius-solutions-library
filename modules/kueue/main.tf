@@ -1,3 +1,5 @@
+# Atomic installs and upgrades wait for readiness. Uninstall can time out
+# waiting for an aggregate ClusterRole that Kubernetes recreates.
 resource "helm_release" "this" {
   name             = "kueue"
   repository       = "oci://registry.k8s.io/kueue/charts"
@@ -6,7 +8,7 @@ resource "helm_release" "this" {
   namespace        = var.namespace
   create_namespace = true
   atomic           = true
-  wait             = true
+  wait             = false
   values           = concat([file("${path.module}/values.yaml")], var.helm_values)
 }
 

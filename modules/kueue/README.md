@@ -131,6 +131,17 @@ validated with this recipe. [Kueue device claim setup](https://kueue.sigs.k8s.io
 **Disabling Kueue or destroying the cluster.** Finish or remove queued
 workloads, then delete your LocalQueues and ClusterQueues before running Terraform.
 
+If you keep the cluster, Kubernetes can recreate one or both aggregate roles
+during uninstall. After the release is gone, check for leftovers (default names):
+
+```bash
+kubectl get clusterrole kueue-batch-admin-role kueue-batch-user-role --ignore-not-found --show-managed-fields \
+  -o 'custom-columns=ROLE:.metadata.name,HELM-RELEASE:.metadata.annotations.meta\.helm\.sh/release-name,MANAGER:.metadata.managedFields[*].manager'
+```
+
+For each role with no Helm release and only `clusterrole-aggregation-controller`
+as its manager, run `kubectl delete clusterrole <role-name>` before reinstalling.
+
 **Removing a fabric.** Remove the affected flavors from your ClusterQueues
 first. Kueue makes a flavor's `topologyName` immutable once set, so Terraform
 must replace the flavor. Add one `-replace` flag per affected flavor to your
