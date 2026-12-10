@@ -434,3 +434,31 @@ run "driverless_omits_device_plugin_marketplace_application" {
     error_message = "Driverless nodes must use GPU Operator without installing the Device Plugin Marketplace application."
   }
 }
+
+run "gb300_node_groups_carry_custom_labels" {
+  command = plan
+
+  variables {
+    gpu_nodes_labels = {
+      node-type          = "gb300"
+      "library-solution" = "overridden"
+    }
+  }
+
+  plan_options {
+    target = [
+      nebius_compute_v1_nvl_instance_group.gb300,
+      nebius_mk8s_v1_node_group.gb300,
+    ]
+  }
+
+  assert {
+    condition = alltrue([
+      for ng in values(nebius_mk8s_v1_node_group.gb300) :
+      ng.labels["node-type"] == "gb300" &&
+      ng.labels["library-solution"] == "k8s-training" &&
+      contains(keys(ng.labels), "nebius.com/nvlink-instance-group")
+    ])
+    error_message = "GB300 node groups must carry gpu_nodes_labels, keep the library label, and keep the NVLink instance group label."
+  }
+}
