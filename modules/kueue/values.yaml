@@ -1,0 +1,17 @@
+controllerManager:
+  replicas: 2
+  podDisruptionBudget:
+    enabled: true
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/instance: kueue
+          control-plane: controller-manager
+managerConfig:
+  structuredOverrides:
+    managedJobsNamespaceSelector:
+      matchLabels:
+        kueue.nebius.com/managed: "true"
