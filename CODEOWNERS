@@ -9,3 +9,10 @@ soperator/ @dstaroff @asteny @rdjjke @Uburro @itechdima @theyoprst @ChessProfess
 # k8s-inference (the Kubernetes inference fleet solution)
 k8s-inference/ @rene-tech
 .github/workflows/k8s-inference.yml @rene-tech @malibora @d3vil-st @elijah-k-nebius @jadnov @aaroniscode @dasbatta
+
+# PR review automation: the review rules, skills, scripts and workflow decide what a PR is judged by
+# and the workflow holds an API key, so changes to them need one of these owners.
+/.claude/ @malibora @d3vil-st @elijah-k-nebius @jadnov @aaroniscode @dasbatta
+/.github/pr-review/ @malibora @d3vil-st @elijah-k-nebius @jadnov @aaroniscode @dasbatta
+/.github/workflows/pr-review.yml @malibora @d3vil-st @elijah-k-nebius @jadnov @aaroniscode @dasbatta
+/CODEOWNERS @malibora @d3vil-st @elijah-k-nebius @jadnov @aaroniscode @dasbatta
