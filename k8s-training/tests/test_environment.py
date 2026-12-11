@@ -38,6 +38,13 @@ case "$*" in
     printf '%s\\n' "$TEST_SUBNETS_JSON"
     exit "${TEST_SUBNETS_EXIT:-0}"
     ;;
+  "vpc v1 network create-default --name default-network --parent-id mock-project")
+    exit "${TEST_CREATE_EXIT:-0}"
+    ;;
+  "vpc v1 network get-default --parent-id mock-project --format json")
+    printf '%s\\n' '{"subnet":{"metadata":{"id":"created-subnet","name":"renamed-subnet"}}}'
+    exit "${TEST_GET_DEFAULT_EXIT:-0}"
+    ;;
 esac
 printf '%s\n' '{"metadata":{"id":"mock-id"},"items":[{"metadata":{"id":"mock-subnet","name":"unused"}}],"memberships":[{"spec":{"member_id":"mock-id"}}],"status":{"aws_access_key_id":"mock-access","secret":"mock-secret"}}'
 ''')
@@ -155,15 +162,30 @@ printf '%s\n' '{"metadata":{"id":"mock-id"},"items":[{"metadata":{"id":"mock-sub
                  [{"metadata": {"id": "nameless-subnet"}}])
         self.assert_selected_subnet("nameless-subnet", {"NEBIUS_VPC_SUBNET_ID": ""})
 
-    def test_no_subnets_stops_before_resource_creation(self):
-        for response in ([], {}, None, {"items": []}, {"items": None}):
-            with self.subTest(response=response):
-                self.vpc([], response)
-                result = self.source()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("no subnet found in project mock-project", result.stderr)
-                self.assertNotIn("storage ", self.log.read_text())
-                self.assertFalse((self.root / "terraform_backend_override.tf").exists())
+    def test_no_subnets_creates_and_reads_the_default(self):
+        for status in ("0", "14"):
+            with self.subTest(create_exit=status):
+                self.log.unlink(missing_ok=True)
+                self.vpc([], {"items": []})
+                self.assert_selected_subnet("created-subnet", {"TEST_CREATE_EXIT": status})
+                calls = self.log.read_text().splitlines()
+                self.assertEqual([call for call in calls if call.startswith("vpc v1 network ")], [
+                    "vpc v1 network create-default --name default-network --parent-id mock-project",
+                    "vpc v1 network get-default --parent-id mock-project --format json",
+                ])
+
+    def test_create_and_reread_failures_stop_setup(self):
+        self.vpc([], {"items": []})
+        for variables, status in (({"TEST_CREATE_EXIT": "15"}, 15),
+                                  ({"TEST_CREATE_EXIT": "54"}, 54),
+                                  ({"TEST_GET_DEFAULT_EXIT": "13"}, 13)):
+            with self.subTest(variables=variables):
+                self.log.unlink(missing_ok=True)
+                result = self.source(variables)
+                self.assertEqual(result.returncode, status, result.stderr)
+                calls = self.log.read_text()
+                self.assertNotIn("storage ", calls)
+                self.assertEqual("vpc v1 network get-default" in calls, "TEST_GET_DEFAULT_EXIT" in variables)
 
     def test_vpc_cli_failures_are_not_reported_as_missing_subnets(self):
         for resource in ("NETWORKS", "SUBNETS"):
@@ -173,6 +195,7 @@ printf '%s\n' '{"metadata":{"id":"mock-id"},"items":[{"metadata":{"id":"mock-sub
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"failed to list {resource.lower()}", result.stderr)
                 self.assertNotIn("no subnet found", result.stderr)
+                self.assertNotIn("vpc v1 network create-default", self.log.read_text())
                 self.assertNotIn("storage ", self.log.read_text())
                 if resource == "NETWORKS":
                     self.assertNotIn("vpc subnet list", self.log.read_text())
