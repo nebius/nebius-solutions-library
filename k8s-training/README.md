@@ -127,6 +127,37 @@ enabled. The Marketplace application supplies discovery in either case.
 
 For nodes without preinstalled drivers, the recipe uses GPU Operator instead.
 
+### Kueue Job queueing
+
+[Kueue](https://kueue.sigs.k8s.io/) provides Kubernetes-native Job queueing.
+It controls when Jobs may start, while Kubernetes continues to schedule their Pods.
+
+This solution defaults to Kueue 0.21.0, the minimum supported chart version.
+For Kueue 0.21, the Kueue project recommends Kubernetes 1.35 or newer.
+
+Kueue is disabled by default. Enable it in `terraform.tfvars`:
+
+```hcl
+kueue = {
+  enabled = true
+}
+```
+
+Label workload namespaces `kueue.nebius.com/managed: "true"` to enable Kueue
+admission there. The example queue includes this label.
+
+The controller prefers CPU workers and can run on a GPU worker in a GPU-only
+cluster.
+
+Terraform creates one resource flavor (`ResourceFlavor`) per GPU node group.
+When a queue uses these flavors, each group of identical GPU pods in a job must
+fit in one node group. Groups attached to an InfiniBand fabric use topology-aware
+scheduling. Groups without a fabric use ordinary GPU quota.
+
+Use the [Kueue module guide](../modules/kueue/README.md) and
+[example queue](../modules/kueue/examples/topology-aware-gpu-queue.yaml)
+to set quotas, grant namespace access and submit a Job.
+
 ### Preemptible node pricing
 
 Regular GPU node groups continue to use Nebius's implicit on-demand default.
@@ -268,6 +299,10 @@ gb300 = {
   local_nvme                = true
 }
 ```
+
+With the default [Kueue](#kueue-job-queueing) flavors, each group of identical
+GPU pods (a *PodSet*) must fit on one rack. Two racks provide 144 GPUs in
+total, with up to 72 available to any one PodSet.
 
 Use the same syntax for larger deployments; for example, `rack_count = 6`
 creates six 18-node groups and six NVLink instance groups. Terraform generates

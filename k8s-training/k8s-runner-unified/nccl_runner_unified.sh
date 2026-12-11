@@ -203,7 +203,10 @@ echo "Worker sizing: request=${WORKER_CPU} CPU / limit=${WORKER_CPU_LIMIT} CPU, 
 echo ""
 
 echo "=== Discovering IB devices on node group $NODE_GROUP_ID ==="
-kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Preserve labels on an existing namespace, including the Kueue opt-in.
+if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
+  kubectl create namespace "$NAMESPACE" >/dev/null || kubectl get namespace "$NAMESPACE" >/dev/null
+fi
 
 # Spin up a single throwaway pod on the target node group to inspect real IB hardware.
 # This removes all guesswork about mlx5_X numbering per GPU type — it asks the
