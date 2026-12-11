@@ -43,3 +43,12 @@ run "test_mode_k8s_training_apply" {
     error_message = "Fail to deploy helm nccl-test release ${module.nccl-test[0].helm_release_status}"
   }
 }
+
+run "deploy_ray_on_existing_cluster" {
+  command = apply
+
+  variables {
+    test_mode              = false
+    enable_kuberay_cluster = true
+  }
+}
