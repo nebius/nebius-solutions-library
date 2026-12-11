@@ -60,6 +60,10 @@ To deploy a Kubernetes cluster, follow these steps:
    network whose name starts with `default`, then any subnet in such a network,
    then the first subnet in the project. The script lists all pages and prints
    the selected ID. Projects with custom network or subnet names remain supported.
+   If the project has no subnet at all, the script creates the project's default
+   network (named `default-network`, with its subnet, IP pools and route table)
+   and uses its subnet. This requires Nebius CLI 0.12.301 or later; run
+   `nebius update` if your version is older.
    To select a specific subnet and skip both VPC list calls, set its ID first:
 
    ```bash
