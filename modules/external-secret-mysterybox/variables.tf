@@ -1,10 +1,14 @@
+locals {
+  namespace_name_pattern = "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+}
+
 variable "namespace" {
   description = "Namespace where the ExternalSecret target Secret will be created."
   type        = string
 
   validation {
-    condition     = try(trimspace(var.namespace) != "", false)
-    error_message = "namespace must be a non-blank Kubernetes namespace name."
+    condition     = can(regex(local.namespace_name_pattern, var.namespace))
+    error_message = "namespace must be a Kubernetes namespace name of 1 to 63 lowercase letters, digits or hyphens, starting and ending with a letter or digit."
   }
 }
 
@@ -56,6 +60,23 @@ variable "service_account_credentials_secret_key" {
   nullable    = true
 }
 
+variable "service_account_credentials_secret_namespace" {
+  description = "Namespace of the bootstrap credentials Secret. Required for a managed credentials-backed ClusterSecretStore. A namespaced SecretStore uses its own namespace."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.service_account_credentials_secret_namespace == null ? (
+      !local.uses_credentials_secret || !local.is_cluster_store
+      ) : (
+      local.uses_credentials_secret &&
+      can(regex(local.namespace_name_pattern, var.service_account_credentials_secret_namespace)) &&
+      (local.is_cluster_store || var.service_account_credentials_secret_namespace == var.namespace)
+    )
+    error_message = "Set service_account_credentials_secret_namespace to the bootstrap Secret's namespace for a credentials-backed ClusterSecretStore. For a SecretStore, omit it or use the store namespace. Omit it for workload identity or an externally managed store."
+  }
+}
+
 variable "workload_identity" {
   description = "Opt-in Nebius IAM workload identity for a store created by this module. The Kubernetes service account namespace defaults to namespace. Requires ESO 2.10.0 or later, a federated credential, and TokenRequest permissions for ESO."
   type = object({
@@ -103,6 +124,28 @@ variable "ca_provider_secret_key" {
   description = "Key inside the custom CA Secret that contains the certificate. Required when ca_provider_secret_name is set."
   type        = string
   default     = "ca.crt"
+
+  validation {
+    condition     = !local.uses_ca_secret || try(trimspace(var.ca_provider_secret_key) != "", false)
+    error_message = "Set ca_provider_secret_key to a non-blank entry name when configuring a custom CA Secret."
+  }
+}
+
+variable "ca_provider_secret_namespace" {
+  description = "Namespace of the custom CA Secret. Required for a managed ClusterSecretStore with a custom CA. A namespaced SecretStore uses its own namespace."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.ca_provider_secret_namespace == null ? (
+      !local.uses_ca_secret || !local.is_cluster_store
+      ) : (
+      local.uses_ca_secret &&
+      can(regex(local.namespace_name_pattern, var.ca_provider_secret_namespace)) &&
+      (local.is_cluster_store || var.ca_provider_secret_namespace == var.namespace)
+    )
+    error_message = "Set ca_provider_secret_namespace to the custom CA Secret's namespace for a ClusterSecretStore. For a SecretStore, omit it or use the store namespace. Omit it when there is no custom CA or the store is managed externally."
+  }
 }
 
 variable "external_secret_name" {
@@ -117,8 +160,12 @@ variable "target_secret_name" {
   type        = string
 
   validation {
-    condition     = try(trimspace(var.target_secret_name) != "", false)
-    error_message = "target_secret_name must be a non-blank Kubernetes Secret name."
+    condition = try(
+      length(var.target_secret_name) <= 253 &&
+      can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", var.target_secret_name)),
+      false
+    )
+    error_message = "target_secret_name must be a Kubernetes Secret name (a lowercase DNS subdomain of at most 253 characters)."
   }
 }
 
@@ -132,6 +179,21 @@ variable "mysterybox_secret_version" {
   type        = string
   default     = null
   nullable    = true
+}
+
+variable "cluster_store_allowed_namespaces" {
+  description = "Exact Kubernetes namespaces allowed to use this module-managed ClusterSecretStore. Include the application namespace. When omitted, ESO applies no namespace restriction."
+  type        = set(string)
+  default     = null
+
+  validation {
+    condition = var.cluster_store_allowed_namespaces == null ? true : (
+      var.create_secret_store && var.secret_store_kind == "ClusterSecretStore" &&
+      contains(var.cluster_store_allowed_namespaces, var.namespace) &&
+      alltrue([for ns in var.cluster_store_allowed_namespaces : can(regex(local.namespace_name_pattern, ns))])
+    )
+    error_message = "cluster_store_allowed_namespaces requires a module-managed ClusterSecretStore and a list of valid Kubernetes namespaces including namespace."
+  }
 }
 
 variable "refresh_interval" {

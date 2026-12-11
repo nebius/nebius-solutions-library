@@ -18,14 +18,14 @@ cd modules/external-secret-mysterybox/examples/workload-identity
 cp -n settings.yaml.example settings.yaml
 ```
 
-**3. Edit `settings.yaml`.** Set the cluster ID, absolute kubeconfig path, context name and the source SecretStash ID. For the source secret, enter its ID. Terraform reads this YAML file directly. The payload stays in SecretStash and the target Kubernetes Secret. The application namespace, Kubernetes reader, store and target Secret names in the [template](../examples/workload-identity/settings.yaml.example) can be used as written for a fresh installation. The example uses a namespaced SecretStore. A cluster-wide store that references an optional CA Secret needs an explicit namespace for that reference. [Cluster-wide stores](../README.md#cluster-wide-stores)
+**3. Edit `settings.yaml`.** Set the cluster ID, absolute kubeconfig path, context name and source SecretStash ID. Terraform reads this YAML file directly. The payload stays in SecretStash and the target Kubernetes Secret. The application namespace, Kubernetes reader, store and target Secret names in the [template](../examples/workload-identity/settings.yaml.example) can be used as written for a fresh installation. This example owns a namespaced SecretStore. When referencing another owner’s store with `create_secret_store = false`, set its credentials and CA in the owner’s module call. The owner of a cluster-wide store also configures its allowed application namespaces and reader namespace. [Cluster-wide stores](../README.md#cluster-wide-stores)
 
 Choose release and namespace ownership before the first plan.
 
 - **Fresh release:** `install_eso: true` installs ESO **2.15.0** with matching CRDs. This state owns the release and its `external-secrets` namespace. The chart’s cluster-wide TokenRequest grant is disabled. The module grants the controller permission to request tokens for `my-app/secretstash-reader`.
-- **Existing release:** Set `install_eso: false` *before the first plan* and have the release owner confirm the controller runs ESO 2.10.0 or later and the installed SecretStore CRD supports `auth.workloadIdentity`. Set `eso_namespace` and `eso_service_account_name` in the same settings file if the controller uses different names. Existing cluster-wide grants also apply to the controller. Scope the other token-based stores before the owner disables that broad grant. Changing this setting from `true` to `false` after creation plans removal of the owned release and namespace. [Nebius ESO requirements](https://docs.nebius.com/secretstash/kubernetes#install-eso)
+- **Existing release:** Set `install_eso: false` *before the first plan* and have the release owner confirm the controller runs ESO 2.10.0 or later and the installed SecretStore CRD supports `auth.workloadIdentity`. Set `eso_namespace` and `eso_service_account_name` in the same settings file if the controller uses different names. Existing cluster-wide grants also apply to the controller. Scope the other token-based stores before the owner disables that broad grant. Changing this setting from `true` to `false` after creation plans removal of the owned release and namespace. Before applying, follow V1 and V2. [Check the running controller and installed API](#verify-the-sync) · [Nebius ESO requirements](https://docs.nebius.com/secretstash/kubernetes#install-eso)
 
-- **Application namespace:** Set `namespace` to the application’s namespace. Set `create_namespace: true` to create it, or `false` to use one managed elsewhere. Changing ownership after creation can plan deletion of the namespace and its contents. The selected namespace and reader name also set the exact IAM trust subject.
+- **Application namespace:** Set `namespace` to the application’s namespace. Set `create_namespace: true` to create it, or `false` to use one managed elsewhere. Changing ownership after creation can plan deletion of the namespace and its contents. The selected namespace and reader name also set the exact IAM trust subject. Use valid Kubernetes names without surrounding spaces. Omitting `namespace` or `target_secret_name` selects the example defaults. An explicit blank fails validation.
 
 **4. Verify that the kubeconfig context points to the cluster IAM will trust.** Run this read-only check in Bash and keep the same shell for the remaining steps. It reads the path, context and cluster ID from `settings.yaml` and checks the issuer advertised by that Kubernetes API.
 
@@ -89,21 +89,39 @@ With the default values, the trust subject is `system:serviceaccount:my-app:secr
 
 ## Verify the sync
 
-These optional checks use Bash, kubectl and Mike Farah yq v4. They read only metadata and authentication references. The source payload stays private.
+Use Bash, kubectl and Mike Farah yq v4. On a shared release, run V1 and V2 before applying. The checks show controller metadata and authentication references without exposing the payload.
 
 **V1. Point kubectl at the same cluster and namespace as the example.**
 
 ```bash
-kubeconfig=$(yq -er '.kubeconfig_path // (strenv(HOME) + "/.kube/config")' settings.yaml)
-context=$(yq -er '.kube_context | select(tag == "!!str" and length > 0)' settings.yaml)
-namespace=$(yq -er '.namespace // "my-app"' settings.yaml)
-store=$(yq -er '.secret_store_name // "nebius-mysterybox"' settings.yaml)
-target=$(yq -er '.target_secret_name // "my-app-secret"' settings.yaml)
-reader=$(yq -er '.reader_service_account_name // "secretstash-reader"' settings.yaml)
+setting() {
+  name="$1" fallback="${2-}" yq -er '
+    ({(strenv(name)): strenv(fallback)} + .)[strenv(name)]
+    | select(tag == "!!str") | select(test("[^[:space:]]"))' settings.yaml
+}
 k() { kubectl --kubeconfig "${kubeconfig:?}" --context "${context:?}" -n "${namespace:?}" "$@"; }
+kubeconfig=$(setting kubeconfig_path "$HOME/.kube/config") &&
+  context=$(setting kube_context) &&
+  namespace=$(setting namespace my-app) &&
+  store=$(setting secret_store_name nebius-mysterybox) &&
+  target=$(setting target_secret_name my-app-secret) &&
+  reader=$(setting reader_service_account_name secretstash-reader)
 ```
 
-**V2. Verify the store uses workload identity.** Expected output contains only the `workloadIdentity` auth field, the configured Kubernetes reader and its IAM ID.
+Continue only if V1 succeeds. Omitted optional settings use the example defaults. An explicit null or blank name needs correction in `settings.yaml`.
+
+**V2. Check the running controller image and API field.**
+
+```bash
+eso_namespace=$(setting eso_namespace external-secrets) &&
+  kubectl --kubeconfig "${kubeconfig:?}" --context "${context:?}" -n "${eso_namespace:?}" get pods \
+  -o custom-columns='POD:.metadata.name,READY:.status.containerStatuses[*].ready,IMAGE:.status.containerStatuses[*].image' &&
+  k explain secretstore.spec.provider.nebiusmysterybox.auth.workloadIdentity --api-version=external-secrets.io/v1
+```
+
+For a fresh install, the Ready controller reports `2.15.0`. For a shared release, confirm the controller runs `2.10.0` or later. The second command must show the field description. If the image has only a digest, ask the release owner to identify its version. Resolve any mismatch or missing field before continuing.
+
+**V3. Verify the store uses workload identity.** Expected output contains only the `workloadIdentity` auth field, the configured Kubernetes reader and its IAM ID.
 
 ```bash
 k get secretstore "${store:?}" -o yaml | READER="${reader:?}" yq -e '
@@ -111,13 +129,13 @@ k get secretstore "${store:?}" -o yaml | READER="${reader:?}" yq -e '
   select((length == 1) and has("workloadIdentity") and .workloadIdentity.serviceAccountRef.name == strenv(READER))'
 ```
 
-**V3. Wait for ESO to finish the first sync.**
+**V4. Wait for ESO to finish the first sync.**
 
 ```bash
 k wait --for=condition=Ready --timeout=3m "externalsecret/${target:?}"
 ```
 
-**V4. Check the target Secret.**
+**V5. Check the target Secret.**
 
 ```bash
 k get secret "${target:?}"

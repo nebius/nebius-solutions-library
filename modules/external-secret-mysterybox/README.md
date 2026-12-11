@@ -36,7 +36,7 @@ Secret, follow the [migration and rollback walkthrough](quickstarts/migration-an
 - **The operator module** installs ESO and its CRDs through the Helm provider when the caller owns the installation. SecretStash federation requires ESO `2.10.0` or later and matching CRDs. The federation example uses `2.15.0`. The credentials installer defaults to `2.2.0`. [ESO installer settings](../external-secrets-operator/README.md#secretstash-authentication)
 - **This module** creates the `SecretStore` (how ESO authenticates) and the `ExternalSecret` (what ESO syncs and where). In the federation example it also creates the Kubernetes reader and grants ESO permission to request tokens for that reader.
 
-If the cluster already runs ESO, select `install_eso = false` in the example
+If the cluster already runs ESO, set `install_eso: false` in the example YAML
 before the first apply. The existing release owner manages its version, CRDs
 and controller permissions. Use `true` only to install a new release.
 
@@ -44,7 +44,7 @@ and controller permissions. Use `true` only to install a new release.
 
 ![ESO obtains a short-lived token for the Kubernetes reader, exchanges it with Nebius IAM and refreshes the workload's Secret from SecretStash.](../../.assets/secretstash-workload-identity.svg)
 
-1. ESO asks Kubernetes for a short-lived token for the reader ServiceAccount in the workload's namespace.
+1. ESO asks Kubernetes for a short-lived token for the reader ServiceAccount. In this example, it lives in the application's namespace.
 2. Nebius IAM checks which cluster issued the token and which ServiceAccount it identifies. It issues an access token for the Nebius service account trusted to read the source secret.
 3. ESO reads the primary version from SecretStash and writes its keys into the target Kubernetes Secret. The application consumes that Secret through Kubernetes.
 
@@ -77,10 +77,16 @@ secret must be in the same region. [IAM scopes](https://docs.nebius.com/iam/auth
 
 ## Migrate or roll back an existing store
 
-An existing credentials-backed store can switch to federation in place. The
-[migration and rollback walkthrough](quickstarts/migration-and-rollback.md)
-shows how to change authentication, verify a fresh sync and confirm the
-application still uses the same Kubernetes Secret.
+**Upgrading this module?** Existing namespaced `SecretStore` callers can keep
+their current inputs. If this module owns a `ClusterSecretStore`, add the
+following inputs to the owning module call before planning the upgrade. The
+plan fails if a required namespace is missing.
+
+- If ESO uses a **service account key**, set `service_account_credentials_secret_namespace` to the namespace containing the existing bootstrap credentials Secret.
+- If ESO uses a **custom CA** with either auth method, set `ca_provider_secret_namespace` to the namespace containing the existing CA Secret. The two Secrets can be in different namespaces.
+
+To switch an existing credentials-backed store to federation in place, follow
+the [migration and rollback walkthrough](quickstarts/migration-and-rollback.md).
 
 ## Module reference
 
@@ -99,14 +105,51 @@ consumer. [All inputs](variables.tf) · [All outputs](outputs.tf) · [Operator i
   provision any separate reader namespace first. Give each managed reader a
   dedicated name. Omit `token_request` only if the caller supplies the Kubernetes
   reader ServiceAccount and scoped TokenRequest permission.
+- Supply valid Kubernetes names without surrounding spaces for `namespace` and
+  `target_secret_name`. Omitting these settings in the examples selects `my-app`
+  and `my-app-secret`. An explicit blank fails validation.
 - ESO uses `dataFrom.extract`. Shape SecretStash keys around the consumer's
   contract and select a `refresh_interval` that suits the workload.
   [ESO Nebius provider](https://github.com/external-secrets/external-secrets/blob/v2.15.0/docs/provider/nebius-mysterybox.md) · [ESO security guidance](https://external-secrets.io/latest/guides/security-best-practices/)
 
 ### Cluster-wide stores
 
-Both walkthroughs use a namespaced `SecretStore`. Choose a `ClusterSecretStore` only when several namespaces need the same store. With ESO 2.15.0, a cluster-wide store must name the namespace of each Kubernetes Secret it reads for bootstrap credentials or a custom CA certificate. This module has no inputs for those two reference namespaces. [ESO Secret selector validation](https://github.com/external-secrets/external-secrets/blob/v2.15.0/runtime/esutils/utils.go#L449-L456)
+Use a namespaced `SecretStore` for one application. Use a `ClusterSecretStore` when several application namespaces should share the **same Nebius reader and its IAM permissions**. The following settings go in the Terraform **module call that owns the store**. The quickstart YAML files configure namespaced stores.
 
-1. **Configure the shared store in its owning Terraform configuration.** Under `spec.provider.nebiusmysterybox`, set `auth.serviceAccountCredsSecretRef.namespace` when using credentials and `caProvider.certSecretRef.namespace` when using a custom CA. Each value is the namespace containing that Secret. For federation, configure the reader and its TokenRequest permissions there. A module-managed federated store can name its reader namespace through `workload_identity.service_account_namespace`.
-2. **Limit which application namespaces can use it.** Set `spec.conditions` on the caller-managed store. A module-managed cluster-wide store is available to all namespaces. [ESO cluster-wide store conditions](https://external-secrets.io/latest/api/clustersecretstore/#example)
-3. **Reference the existing store from a consumer module call.** Set `create_secret_store = false`, `secret_store_kind = "ClusterSecretStore"`, and `secret_store_name` to the shared store's name. The configuration from step 1 keeps ownership. If a module call already owns the store, leave its `create_secret_store` setting in place. Turning it off there plans a deletion that affects every consumer. Before applying the consumer plan, confirm it shows zero creates, replacements or deletions for the store itself.
+1. **Name the store and its consumers.** Here the module creates an ExternalSecret in `payments`. ESO also accepts references to this store from `invoicing`. Include the module's own application namespace. An empty set fails validation. Omitting the setting or passing `null` leaves the store available to all namespaces.
+
+   ```hcl
+   namespace                        = "payments"
+   secret_store_kind                = "ClusterSecretStore"
+   secret_store_name                = "shared-secretstash"
+   cluster_store_allowed_namespaces = ["payments", "invoicing"]
+   ```
+
+2. **Choose one authentication method.** With credentials, put the bootstrap Secret in an existing namespace, give the ESO controller read access there and pass only its reference. Keep the credentials JSON outside Terraform.
+
+   ```hcl
+   service_account_credentials_secret_namespace = "eso-auth"
+   service_account_credentials_secret_name      = "secretstash-credentials"
+   service_account_credentials_secret_key       = "subject-credentials.json"
+   ```
+
+   With federation, set `workload_identity` instead. Provision the reader namespace first and bind the IAM trust to the MK8s issuer and `system:serviceaccount:eso-auth:secretstash-reader`. The example below grants the actual controller permission to request tokens for that one reader in `eso-auth`. The controller namespace and ServiceAccount name must match your release.
+
+   ```hcl
+   workload_identity = {
+     service_account_namespace = "eso-auth"
+     service_account_name      = "secretstash-reader"
+     iam_service_account_id    = var.iam_reader_id
+     token_request = {
+       controller_namespace            = "external-secrets"
+       controller_service_account_name = "external-secrets"
+     }
+   }
+   ```
+
+3. **If either method needs a custom CA, identify its Secret.** Set `ca_provider_secret_namespace` to its existing namespace and `ca_provider_secret_name` to its name. `ca_provider_secret_key` defaults to `ca.crt`. Give the controller read access to that Secret and restrict who can change it. Supply a nonempty PEM bundle that trusts the IAM and SecretStash endpoints. With the public endpoints and standard trust roots, omit the CA settings.
+4. **Connect additional applications.** In each consumer's module call, set `create_secret_store = false`, `secret_store_kind = "ClusterSecretStore"` and `secret_store_name = "shared-secretstash"`. Legacy credentials and CA name/key arguments in a consumer call have no effect on the shared store. Configure them and the allowed namespaces on its owner. Omit authentication and CA reference namespaces on the consumer. For label selectors or namespace regular expressions, manage the store’s `spec.conditions` in your own manifest and reference it the same way. Keep ownership of deployed stores in place. Turning off creation on an existing owner plans deletion of the shared store. [ESO store conditions](https://external-secrets.io/latest/api/clustersecretstore/#example)
+
+The release owner enables cluster-store reconciliation, watches the application namespaces and grants the controller access to write their target Secrets. Namespace conditions limit which ExternalSecrets may use this store. Each allowed consumer can request any source its IAM reader may read.
+
+For a new shared store, use ESO `2.15.0` with matching CRDs, or a supported release that includes its security fixes. The `2.2.0` installer default is retained for existing credentials deployments. Monitor the **ExternalSecret** condition and its last successful refresh: the store can report `Valid` while a TLS error prevents the next payload read. [Installer settings](../external-secrets-operator/README.md#secretstash-authentication) · [ESO cluster-store security advisory](https://github.com/external-secrets/external-secrets/security/advisories/GHSA-ghx2-3pvr-6px5)

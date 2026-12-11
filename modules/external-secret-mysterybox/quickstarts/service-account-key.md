@@ -1,6 +1,6 @@
 # Sync SecretStash to Kubernetes with a service account key
 
-[Open the Terraform example](../examples/service-account-key/main.tf). It creates a namespaced SecretStore and an ExternalSecret. ESO reads credentials from an existing Kubernetes **bootstrap Secret**, fetches the primary version from SecretStash and writes a separate **target Secret** for your application. Only resource names, IDs and connection settings go into Terraform. For a store shared across namespaces, check where ESO can read its credentials and a custom CA. [Cluster-wide stores](../README.md#cluster-wide-stores)
+[Open the Terraform example](../examples/service-account-key/main.tf). It creates a namespaced SecretStore and an ExternalSecret. ESO reads credentials from an existing Kubernetes **bootstrap Secret**, fetches the primary version from SecretStash and writes a separate **target Secret** for your application. Only resource names, IDs and connection settings go into Terraform. For a cluster-wide store, the owning module call must set `service_account_credentials_secret_namespace` and, if using a custom CA, `ca_provider_secret_namespace`. [Cluster-wide stores](../README.md#cluster-wide-stores)
 
 For deployment you need Terraform 1.12 or later, a working MK8s kubeconfig, an existing application namespace and a SecretStash secret with a primary version. The application namespace must contain a bootstrap Secret with valid Nebius Subject Credentials JSON. Its reader account needs `secretstash.payload-viewer` on the source secret ID.
 
@@ -47,9 +47,9 @@ cp -n settings.yaml.example settings.yaml
 
 Terraform reads this file directly. Set `kubeconfig_path` to the **absolute** path to the kubeconfig file, `kube_context` to the name of your MK8s context and `mysterybox_secret_id` to your `mbsec-…` ID. The remaining names can be used as written. Change them to match your namespace, bootstrap Secret or application where needed. The credentials entry name identifies the key inside the bootstrap Secret. Its contents stay outside Terraform. [Input file](../examples/service-account-key/settings.yaml.example)
 
-Omitting `namespace` or `target_secret_name` uses the defaults `my-app` and `my-app-secret`, respectively. If you include either setting, give it a name. A blank value stops the Terraform plan.
+Omitting `namespace` or `target_secret_name` uses the defaults `my-app` and `my-app-secret`, respectively. If you include either setting, use a valid Kubernetes name without surrounding spaces. A blank or padded value stops the Terraform plan.
 
-- If the cluster already runs ESO, keep `install_eso` set to `false`, as specified in the sample. Its current owner continues managing the release.
+- If the cluster already runs ESO, keep `install_eso` set to `false`, as specified in the sample. Its owner manages the controller, matching v1 CRDs and RBAC to read the bootstrap Secret and write the target. Use V1 and V2 below before applying to a shared release. [Check the running controller and installed API](#verify-with-kubectl)
 - On a fresh cluster without ESO, its CRDs or its `external-secrets` namespace, set `install_eso` to `true`. The example installs the operator and CRDs using the installer's existing `2.2.0` default. Keep this setting on later runs. Changing it to `false` would plan removal of the release.
 
 If the bootstrap Secret is missing, [create it before applying](#create-the-bootstrap-credentials-secret). Existing installations with valid credentials can proceed directly to Terraform.
@@ -88,7 +88,7 @@ terraform apply "$plan_dir/sync.tfplan"
 
 ## Verify with kubectl
 
-These optional read-only checks use Bash, kubectl and yq v4 (Mike Farah) from the Terraform example directory.
+Use Bash, kubectl and yq v4 (Mike Farah) from the Terraform example directory. On a shared release, run V1 and V2 before applying.
 
 **V1. Point kubectl at the same cluster and namespace as Terraform.**
 
@@ -107,7 +107,18 @@ target=$(setting target_secret_name my-app-secret)
 k() { kubectl --kubeconfig "${kubeconfig:?}" --context "${context:?}" --namespace "${namespace:?}" "$@"; }
 ```
 
-**V2. To check the credentials reference, verify that the bootstrap Secret contains the entry Terraform will reference.**
+**V2. Check the running controller image and API field.**
+
+```bash
+eso_namespace=external-secrets  # For a shared release, enter the actual controller namespace.
+kubectl --kubeconfig "${kubeconfig:?}" --context "${context:?}" -n "${eso_namespace:?}" get pods \
+  -o custom-columns='POD:.metadata.name,READY:.status.containerStatuses[*].ready,IMAGE:.status.containerStatuses[*].image' &&
+  k explain secretstore.spec.provider.nebiusmysterybox.auth.serviceAccountCredsSecretRef --api-version=external-secrets.io/v1
+```
+
+For a fresh install, the Ready controller reports `2.2.0`. A compatible existing credentials installation can stay on its current version. The second command must show the field description. If the image has only a digest, ask the release owner to identify its version. Resolve any mismatch or missing field before continuing.
+
+**V3. To check the credentials reference, verify that the bootstrap Secret contains the entry Terraform will reference.**
 
 ```bash
 k get secret "${bootstrap_name:?}" -o go-template='{{range $key, $_ := .data}}{{println $key}}{{end}}' |
@@ -116,13 +127,13 @@ k get secret "${bootstrap_name:?}" -o go-template='{{range $key, $_ := .data}}{{
 
 Expect only the entry name. If the Secret is missing, [create the bootstrap credentials Secret](#create-the-bootstrap-credentials-secret) before applying. A connection error or missing entry means the reference still needs to be corrected.
 
-**V3. After applying, wait for ESO to sync the secret.**
+**V4. After applying, wait for ESO to sync the secret.**
 
 ```bash
 k wait --for=condition=Ready --timeout=3m "externalsecret/${target:?}"
 ```
 
-**V4. Check the target Kubernetes Secret.**
+**V5. Check the target Kubernetes Secret.**
 
 ```bash
 k get secret "${target:?}"

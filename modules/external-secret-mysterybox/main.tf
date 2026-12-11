@@ -8,19 +8,27 @@ locals {
   workload_identity_namespace = try(trimspace(var.workload_identity.service_account_namespace), var.namespace)
   credentials_secret_name     = try(trimspace(var.service_account_credentials_secret_name), "")
   credentials_secret_key      = try(trimspace(var.service_account_credentials_secret_key), "")
+  ca_secret_name              = try(trimspace(var.ca_provider_secret_name), "")
+
+  is_cluster_store        = var.secret_store_kind == "ClusterSecretStore"
+  uses_credentials_secret = var.create_secret_store && var.workload_identity == null
+  uses_ca_secret          = var.create_secret_store && local.ca_secret_name != ""
+  cluster_store_conditions = var.cluster_store_allowed_namespaces == null ? {} : {
+    conditions = [{ namespaces = sort(tolist(var.cluster_store_allowed_namespaces)) }]
+  }
 
   secret_store_auth = merge(
     var.workload_identity == null ? {
-      serviceAccountCredsSecretRef = {
-        name = local.credentials_secret_name
-        key  = local.credentials_secret_key
-      }
+      serviceAccountCredsSecretRef = merge(
+        { name = local.credentials_secret_name, key = local.credentials_secret_key },
+        local.is_cluster_store ? { namespace = var.service_account_credentials_secret_namespace } : {}
+      )
     } : {},
     var.workload_identity != null ? {
       workloadIdentity = {
         serviceAccountRef = merge(
           { name = trimspace(var.workload_identity.service_account_name) },
-          var.secret_store_kind == "ClusterSecretStore" ? { namespace = local.workload_identity_namespace } : {}
+          local.is_cluster_store ? { namespace = local.workload_identity_namespace } : {}
         )
         iamServiceAccountID = trimspace(var.workload_identity.iam_service_account_id)
       }
@@ -34,28 +42,28 @@ locals {
       {
         name = var.secret_store_name
       },
-      var.secret_store_kind == "SecretStore" ? {
+      local.is_cluster_store ? {} : {
         namespace = var.namespace
-      } : {}
+      }
     )
-    spec = {
+    spec = merge(local.cluster_store_conditions, {
       provider = {
         nebiusmysterybox = merge(
           {
             apiDomain = var.api_domain
             auth      = local.secret_store_auth
           },
-          var.ca_provider_secret_name != null && trimspace(var.ca_provider_secret_name) != "" ? {
+          local.uses_ca_secret ? {
             caProvider = {
-              certSecretRef = {
-                name = trimspace(var.ca_provider_secret_name)
-                key  = trimspace(var.ca_provider_secret_key)
-              }
+              certSecretRef = merge(
+                { name = local.ca_secret_name, key = try(trimspace(var.ca_provider_secret_key), "") },
+                local.is_cluster_store ? { namespace = var.ca_provider_secret_namespace } : {}
+              )
             }
           } : {}
         )
       }
-    }
+    })
   }
 
   external_secret_manifest = {
