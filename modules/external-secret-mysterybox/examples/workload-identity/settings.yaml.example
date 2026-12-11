@@ -1,0 +1,17 @@
+cluster_id: mk8scluster-...
+kubeconfig_path: /absolute/path/to/.kube/config
+kube_context: your-mk8s-context
+mysterybox_secret_id: mbsec-...
+
+# Set these ownership choices before the first apply.
+install_eso: true        # false to reuse an ESO release managed elsewhere
+create_namespace: true   # false to reuse an existing application namespace
+
+namespace: my-app
+secret_store_name: nebius-mysterybox
+target_secret_name: my-app-secret
+reader_service_account_name: secretstash-reader
+
+# Set these if the ESO controller uses different names.
+# eso_namespace: external-secrets
+# eso_service_account_name: external-secrets

@@ -1,229 +1,155 @@
-#####################################################################
-# NOTE: This is a module and should not be run manually or standalone
-#####################################################################
+# Use SecretStash secrets in Kubernetes
 
-Creates an External Secrets `SecretStore` or `ClusterSecretStore` for Nebius
-MysteryBox and an `ExternalSecret` that syncs one MysteryBox secret into a
-Kubernetes Secret.
+Use this Terraform module to make a secret stored in Nebius SecretStash available
+to an application on Kubernetes. Give Terraform the SecretStash ID and the name
+your application expects. External Secrets Operator (ESO) reads the value and
+creates the Kubernetes Secret. When you rotate the source, ESO refreshes it on
+the configured interval (one hour by default). No Terraform apply is needed for
+rotation, and the payload stays out of state.
 
-Use this module when Terraform-managed workloads need a Kubernetes Secret
-reference but should not read the underlying secret value into Terraform
-variables or state.
+## First installation
 
-What this module manages:
+Start with an existing MK8s cluster and a secret in SecretStash. In the example
+for your authentication method, copy `settings.yaml.example` to `settings.yaml`
+and enter your cluster details and SecretStash ID. Terraform reads this YAML
+directly. Both examples produce the same application Secret, `my-app-secret`.
 
-- An optional namespace for the ExternalSecret target Secret
-- An optional `SecretStore` or `ClusterSecretStore` for the Nebius MysteryBox
-  provider
-- One `ExternalSecret` that extracts all key/value pairs from one MysteryBox
-  secret into one Kubernetes Secret
+<a id="iam-workload-identity-federation-on-mk8s"></a>
+<a id="service-account-credentials"></a>
+<a id="1-prepare-the-cluster-and-source-secret"></a>
+<a id="2a-iam-workload-identity-federation-on-mk8s"></a>
+<a id="2b-service-account-credentials"></a>
+<a id="3-apply-and-verify-the-sync"></a>
+<a id="4-consume-the-secret-and-verify-rotation"></a>
 
-What this module does not manage:
+| Authentication | What you configure | Terraform example |
+| --- | --- | --- |
+| Workload identity federation (recommended on MK8s) | Terraform grants the reader access to one secret and tells Nebius IAM which Kubernetes ServiceAccount to trust. ESO exchanges a short-lived token. This path needs no bootstrap key. | [Numbered instructions](quickstarts/workload-identity.md) · [Terraform files](examples/workload-identity/) |
+| Service account key (original method) | Start with the application namespace. If it lacks the bootstrap credentials Secret, create that Secret once outside Terraform. Then apply the example with its name and data key. Existing users can keep their current credentials. | [Numbered instructions](quickstarts/service-account-key.md) · [Terraform files](examples/service-account-key/) |
 
-- Nebius service account creation
-- Nebius MysteryBox secret creation
-- External Secrets Operator installation
-- Any consumer-specific wiring beyond exposing the resulting Secret name
-- The bootstrap Kubernetes Secret that holds the Nebius Subject Credentials JSON
-  used by the External Secrets provider
+To change how an **existing** store authenticates while keeping the same target
+Secret, follow the [migration and rollback walkthrough](quickstarts/migration-and-rollback.md).
 
-Creation boundary:
+### What Terraform manages
 
-- Created outside Terraform:
-  - The Nebius MysteryBox secret identified by `mysterybox_secret_id`
-  - The Nebius service account used by External Secrets
-  - The permissions that allow that service account to read MysteryBox payloads
-  - The Subject Credentials JSON for that service account
-  - The bootstrap Kubernetes Secret that stores that JSON
-- Created by this module in Terraform:
-  - The target namespace when `create_namespace = true`
-  - The `SecretStore` or `ClusterSecretStore` when `create_secret_store = true`
-  - The `ExternalSecret`
-  - The synced target Kubernetes Secret
+- **The caller** is your Terraform configuration. The federation example creates a dedicated Nebius reader, a group, a single-secret permit and an IAM trust. To use IAM resources another team already manages, adapt your caller to reference their IDs. [IAM resources in the example](examples/workload-identity/iam.tf)
+- **The operator module** installs ESO and its CRDs through the Helm provider when the caller owns the installation. SecretStash federation requires ESO `2.10.0` or later and matching CRDs. The federation example uses `2.15.0`. The credentials installer defaults to `2.2.0`. [ESO installer settings](../external-secrets-operator/README.md#secretstash-authentication)
+- **This module** creates the `SecretStore` (how ESO authenticates) and the `ExternalSecret` (what ESO syncs and where). In the federation example it also creates the Kubernetes reader and grants ESO permission to request tokens for that reader.
 
-Inputs:
+If the cluster already runs ESO, set `install_eso: false` in the example YAML
+before the first apply. The existing release owner manages its version, CRDs
+and controller permissions. Use `true` only to install a new release.
 
-- `namespace`
-- `create_namespace`
-- `secret_store_kind`
-- `secret_store_name`
-- `create_secret_store`
-- `api_domain`
-- `service_account_credentials_secret_name`
-- `service_account_credentials_secret_key`
-- `ca_provider_secret_name`
-- `ca_provider_secret_key`
-- `external_secret_name`
-- `target_secret_name`
-- `mysterybox_secret_id`
-- `mysterybox_secret_version`
-- `refresh_interval`
-- `creation_policy`
-- `deletion_policy`
+## Architecture
 
-Outputs:
+![ESO obtains a short-lived token for the Kubernetes reader, exchanges it with Nebius IAM and refreshes the workload's Secret from SecretStash.](../../.assets/secretstash-workload-identity.svg)
 
-- `namespace`
-- `secret_store_name`
-- `secret_store_kind`
-- `external_secret_name`
-- `secret_name`
-- `mysterybox_secret_id`
+1. ESO asks Kubernetes for a short-lived token for the reader ServiceAccount. In this example, it lives in the application's namespace.
+2. Nebius IAM checks which cluster issued the token and which ServiceAccount it identifies. It issues an access token for the Nebius service account trusted to read the source secret.
+3. ESO reads the primary version from SecretStash and writes its keys into the target Kubernetes Secret. The application consumes that Secret through Kubernetes.
 
-Example usage:
+With the original key method, ESO authenticates to Nebius IAM using the private
+key in a bootstrap Kubernetes Secret. The application consumes the same target
+Secret with either method.
 
-```hcl
-module "app_secret" {
-  source = "../../modules/external-secret-mysterybox"
+Restrict who can read Secrets and create pods in the namespace, and configure
+encryption at rest. A user who can create pods there may be able to select the
+reader ServiceAccount or mount the target Secret. [Kubernetes RBAC guidance](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation)
 
-  namespace                               = "my-app"
-  create_namespace                        = true
-  secret_store_name                       = "nebius-mysterybox"
-  service_account_credentials_secret_name = "nebius-mysterybox-sa-credentials"
-  service_account_credentials_secret_key  = "subject-credentials.json"
-  target_secret_name                      = "my-app-secret"
-  mysterybox_secret_id                    = var.mysterybox_secret_id
+## Granting access to SecretStash payloads
 
-  providers = {
-    kubernetes = kubernetes
-    kubectl    = kubectl
-  }
-}
-```
+You choose which SecretStash secrets a workload identity can read. The caller
+grants that access in Nebius IAM. **One secret per workload is the recommended
+starting point.**
 
-- If `create_namespace = false`, the target namespace must already exist.
+| Scope | What the workload can read |
+| --- | --- |
+| One secret | One secret, including its keys and versions. This includes new versions after rotation. |
+| Selected secrets | The specific secrets the workload needs, such as its database password and API token. Each secret gets its own grant. |
+| Project | All current and future secrets in one project. |
+| Tenant | All current and future secrets across the tenant's projects. |
 
-Recommended secret flow:
+A secret is the smallest permission boundary. If two values need different
+readers, store them in separate secrets. At every scope, the reader and the
+secret must be in the same region. [IAM scopes](https://docs.nebius.com/iam/authorization/groups#custom-groups) · [SecretStash regional access](https://docs.nebius.com/secretstash/overview#secrets-and-versions)
 
-1. Keep the real secret value in Nebius MysteryBox.
-2. Use External Secrets to sync that value into Kubernetes.
-3. Pass only the resulting Kubernetes Secret name to downstream modules that
-   consume Kubernetes Secrets.
+[Configure the reader's permissions in the workload identity walkthrough](quickstarts/workload-identity.md#grant-the-reader-access-to-secretstash).
 
-This is better than reading the secret value into Terraform variables because it
-keeps the secret material out of Terraform plan output, provider configuration,
-and most state paths.
+## Migrate or roll back an existing store
 
-Only roots that actually choose this MysteryBox + External Secrets composition
-need a `mysterybox_secret_id` variable. Consumers that use inline credentials
-or an already-existing Kubernetes Secret do not need this module at all.
+**Upgrading this module?** Existing namespaced `SecretStore` callers can keep
+their current inputs. If this module owns a `ClusterSecretStore`, add the
+following inputs to the owning module call before planning the upgrade. The
+plan fails if a required namespace is missing.
 
-Version behavior:
+- If ESO uses a **service account key**, set `service_account_credentials_secret_namespace` to the namespace containing the existing bootstrap credentials Secret.
+- If ESO uses a **custom CA** with either auth method, set `ca_provider_secret_namespace` to the namespace containing the existing CA Secret. The two Secrets can be in different namespaces.
 
-- If `mysterybox_secret_version` is unset, External Secrets follows the
-  MysteryBox primary version and updates the Kubernetes Secret on the next
-  refresh after the primary version changes.
-- If `mysterybox_secret_version` is set, the sync is pinned to that exact
-  MysteryBox version until Terraform is updated to point at a different one.
+To switch an existing credentials-backed store to federation in place, follow
+the [migration and rollback walkthrough](quickstarts/migration-and-rollback.md).
 
-Expected MysteryBox and Kubernetes Secret structure:
+## Module reference
 
-- Store the source secret in MysteryBox as a structured secret whose keys
-  already match the contract expected by the consuming chart, operator, or
-  application.
-- This module uses `dataFrom.extract`, so every key/value pair from the
-  MysteryBox secret is copied into the target Kubernetes Secret.
-- That means the target Kubernetes Secret schema is determined by the source
-  MysteryBox secret schema and by the expectations of the downstream consumer.
+The Terraform path `modules/external-secret-mysterybox`, `mysterybox_*` inputs
+and ESO provider key `nebiusmysterybox` retain their existing names. The caller
+manages the cloud secret, IAM resources and operator. The module creates the
+ExternalSecret and optionally the namespace, store and reader/RBAC. ESO owns
+the resulting Kubernetes Secret. Pass `module.app_secret.secret_name` to the
+consumer. [All inputs](variables.tf) · [All outputs](outputs.tf) · [Operator installation module](../external-secrets-operator/README.md)
 
-Consumer-specific guidance:
+- Set `create_namespace = true` if the module owns a new target namespace.
+  When bootstrap credentials are required, creating the namespace before the
+  bootstrap Secret avoids a missing-credentials reconciliation.
+- `workload_identity.service_account_namespace` defaults to the target
+  namespace and must match it for a namespaced store. For a cluster store,
+  provision any separate reader namespace first. Give each managed reader a
+  dedicated name. Omit `token_request` only if the caller supplies the Kubernetes
+  reader ServiceAccount and scoped TokenRequest permission.
+- Supply valid Kubernetes names without surrounding spaces for `namespace` and
+  `target_secret_name`. Omitting these settings in the examples selects `my-app`
+  and `my-app-secret`. An explicit blank fails validation.
+- ESO uses `dataFrom.extract`. Shape SecretStash keys around the consumer's
+  contract and select a `refresh_interval` that suits the workload.
+  [ESO Nebius provider](https://github.com/external-secrets/external-secrets/blob/v2.15.0/docs/provider/nebius-mysterybox.md) · [ESO security guidance](https://external-secrets.io/latest/guides/security-best-practices/)
 
-- Keep application- or chart-specific key naming requirements in the
-  downstream consumer documentation, not here.
-- For example, if a consumer expects keys such as `username` / `password` or
-  `client_id` / `client_secret`, shape the MysteryBox secret accordingly and
-  document that requirement with that consumer module.
+### Cluster-wide stores
 
-Authentication notes:
+Use a namespaced `SecretStore` for one application. Use a `ClusterSecretStore` when several application namespaces should share the **same Nebius reader and its IAM permissions**. The following settings go in the Terraform **module call that owns the store**. The quickstart YAML files configure namespaced stores.
 
-- The Nebius MysteryBox External Secrets provider currently supports service
-  account credentials authentication through
-  `serviceAccountCredsSecretRef`, and the API spec also exposes
-  `tokenSecretRef`.
-- The referenced Kubernetes Secret must hold the Nebius Subject Credentials JSON
-  document under the key you pass in
-  `service_account_credentials_secret_key`.
-- Treat that referenced Kubernetes Secret as bootstrap infrastructure and create
-  it out of band. If Terraform creates it, the credential JSON lands in
-  Terraform state.
+1. **Name the store and its consumers.** Here the module creates an ExternalSecret in `payments`. ESO also accepts references to this store from `invoicing`. Include the module's own application namespace. An empty set fails validation. Omitting the setting or passing `null` leaves the store available to all namespaces.
 
-Bootstrap sequence:
+   ```hcl
+   namespace                        = "payments"
+   secret_store_kind                = "ClusterSecretStore"
+   secret_store_name                = "shared-secretstash"
+   cluster_store_allowed_namespaces = ["payments", "invoicing"]
+   ```
 
-Out of band before Terraform:
+2. **Choose one authentication method.** With credentials, put the bootstrap Secret in an existing namespace, give the ESO controller read access there and pass only its reference. Keep the credentials JSON outside Terraform.
 
-1. Create a Nebius service account for External Secrets.
-2. Grant that service account permission to read MysteryBox payloads for the
-   secrets you want to sync.
-3. Generate Nebius Subject Credentials JSON for that service account.
-4. Create the bootstrap Kubernetes Secret that External Secrets will use for
-   authentication.
+   ```hcl
+   service_account_credentials_secret_namespace = "eso-auth"
+   service_account_credentials_secret_name      = "secretstash-credentials"
+   service_account_credentials_secret_key       = "subject-credentials.json"
+   ```
 
-Created by Terraform after those steps:
+   With federation, set `workload_identity` instead. Provision the reader namespace first and bind the IAM trust to the MK8s issuer and `system:serviceaccount:eso-auth:secretstash-reader`. The example below grants the actual controller permission to request tokens for that one reader in `eso-auth`. The controller namespace and ServiceAccount name must match your release.
 
-5. Run Terraform for `external-secret-mysterybox` and any downstream consumer
-   modules.
+   ```hcl
+   workload_identity = {
+     service_account_namespace = "eso-auth"
+     service_account_name      = "secretstash-reader"
+     iam_service_account_id    = var.iam_reader_id
+     token_request = {
+       controller_namespace            = "external-secrets"
+       controller_service_account_name = "external-secrets"
+     }
+   }
+   ```
 
-Example bootstrap Secret creation:
+3. **If either method needs a custom CA, identify its Secret.** Set `ca_provider_secret_namespace` to its existing namespace and `ca_provider_secret_name` to its name. `ca_provider_secret_key` defaults to `ca.crt`. Give the controller read access to that Secret and restrict who can change it. Supply a nonempty PEM bundle that trusts the IAM and SecretStash endpoints. With the public endpoints and standard trust roots, omit the CA settings.
+4. **Connect additional applications.** In each consumer's module call, set `create_secret_store = false`, `secret_store_kind = "ClusterSecretStore"` and `secret_store_name = "shared-secretstash"`. Legacy credentials and CA name/key arguments in a consumer call have no effect on the shared store. Configure them and the allowed namespaces on its owner. Omit authentication and CA reference namespaces on the consumer. For label selectors or namespace regular expressions, manage the store’s `spec.conditions` in your own manifest and reference it the same way. Keep ownership of deployed stores in place. Turning off creation on an existing owner plans deletion of the shared store. [ESO store conditions](https://external-secrets.io/latest/api/clustersecretstore/#example)
 
-```bash
-kubectl create secret generic nebius-mysterybox-sa-credentials \
-  -n my-app \
-  --from-file=subject-credentials.json=/path/to/subject-credentials.json
-```
+The release owner enables cluster-store reconciliation, watches the application namespaces and grants the controller access to write their target Secrets. Namespace conditions limit which ExternalSecrets may use this store. Each allowed consumer can request any source its IAM reader may read.
 
-With that Secret in place, set:
-
-```hcl
-service_account_credentials_secret_name = "nebius-mysterybox-sa-credentials"
-service_account_credentials_secret_key  = "subject-credentials.json"
-```
-
-Process timing:
-
-- The bootstrap Secret must exist before External Secrets can successfully
-  reconcile the `SecretStore` and `ExternalSecret`.
-- In practice, that means the target namespace must exist first, then the
-  bootstrap Secret must be created, and only then can the secret-sync modules
-  complete successfully.
-- If this module is also creating the target namespace, apply once to create
-  the namespace, create the bootstrap Secret out of band, and then apply again
-  so the `SecretStore` and `ExternalSecret` can reconcile successfully.
-
-Current limitation:
-
-- This bootstrap step exists because the Nebius MysteryBox provider in External
-  Secrets
-  (<https://external-secrets.io/main/provider/nebius-mysterybox/>) currently
-  documents only secret-backed auth methods for Nebius.
-- If the provider later adds alternatives such as workload identity, pod
-  identity, metadata-based auth, or direct Kubernetes service-account
-  references, this bootstrap Secret requirement could go away.
-
-Design notes:
-
-- `secret_store_kind` defaults to `SecretStore` because namespace-scoped stores
-  are usually easier to reason about and safer for tenant isolation.
-- Set `create_secret_store = false` when your cluster already has a shared
-  `SecretStore` or `ClusterSecretStore` and you only need a new `ExternalSecret`
-  plus target Secret.
-- This module intentionally outputs only secret references and IDs, never the
-  secret value itself.
-
-Best practices:
-
-- Prefer passing `module.<name>.secret_name` into downstream modules instead of
-  copying or re-exporting the underlying secret value.
-- Keep the External Secrets Operator lifecycle separate from the consuming app
-  modules.
-- Keep the bootstrap Nebius Subject Credentials JSON out of Terraform and create
-  the corresponding Kubernetes Secret with `kubectl` or another out-of-band
-  secret delivery path.
-- Use MysteryBox version pinning through `mysterybox_secret_version` when you
-  need a controlled rollout instead of following the primary version.
-
-References:
-
-- External Secrets Nebius MysteryBox provider:
-  <https://external-secrets.io/main/provider/nebius-mysterybox/>
-- External Secrets API specification:
-  <https://external-secrets.io/main/api/spec/>
+For a new shared store, use ESO `2.15.0` with matching CRDs, or a supported release that includes its security fixes. The `2.2.0` installer default is retained for existing credentials deployments. Monitor the **ExternalSecret** condition and its last successful refresh: the store can report `Valid` while a TLS error prevents the next payload read. [Installer settings](../external-secrets-operator/README.md#secretstash-authentication) · [ESO cluster-store security advisory](https://github.com/external-secrets/external-secrets/security/advisories/GHSA-ghx2-3pvr-6px5)
