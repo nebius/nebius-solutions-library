@@ -1,5 +1,9 @@
 controllerManager:
   replicas: 2
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
   podDisruptionBudget:
     enabled: true
   topologySpreadConstraints:
