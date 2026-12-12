@@ -230,6 +230,7 @@ platform = "cpu-d3"
 
 boot_disk_snapshot_id = "computedisksnapshot-..."
 boot_disk_size_gb     = 500
+enable_local_disks    = false # Disable the B300 example's local disks for this CPU VM.
 
 users = [
   {
@@ -258,3 +259,28 @@ disk before using its snapshot as a reusable VM baseline.
 
 Snapshots are project-scoped. For details, see
 [Managing disk snapshots in Compute](https://docs.nebius.com/compute/storage/disk-snapshots).
+
+#### Snapshot validation
+
+The existing provider requirement (`nebius/nebius >= 0.6.59`) is unchanged.
+The [v0.6.59 snapshot schema](https://github.com/nebius/terraform-provider-nebius/blob/v0.6.59/docs/data-sources/compute_v1_disk_snapshot.md)
+defines `status.content_size_bytes` as the logical size of the restored disk,
+not the physical snapshot storage usage. This is the value used by the size check.
+The [disk schema](https://github.com/nebius/terraform-provider-nebius/blob/v0.6.59/docs/resources/compute_v1_disk.md)
+supports `source_snapshot_id` as an alternative to `source_image_family`.
+The [provider implementation](https://github.com/nebius/terraform-provider-nebius/blob/v0.6.59/generated/nebius/compute/v1/disk_service.tfgen.go#L429-L443)
+marks changes to `source_snapshot_id` as requiring replacement.
+
+Run the credential-free plan tests from the repository root (Terraform 1.11.4 or newer):
+
+```bash
+terraform -chdir=vm-instance init -backend=false
+terraform -chdir=vm-instance validate
+terraform -chdir=vm-instance test -filter=tests/snapshot.tftest.hcl
+```
+
+The `VM snapshot checks` workflow runs these tests with the minimum provider
+version and the latest available version. Tests mock both providers and do not
+create VMs or disks. They check image defaults, snapshot selection, project and
+state checks, size boundaries, and invalid inputs; they do not verify guest boot
+or disk replacement against the live service.
