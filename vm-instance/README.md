@@ -9,6 +9,7 @@ This Terraform configuration script provisions cloud instances with specific har
 * Mount S3 Bucket to all instances
 * Attach extra storage to all instances
 * Add VMs to a GPU cluster and connect them over Infiniband
+* Initialize VM boot disks from a project-local disk snapshot
 
 ## Configuring Terraform for Nebius Cloud
 
@@ -213,3 +214,73 @@ These checks run in the `Local NVMe checks` PR workflow without cloud credential
 They render and parse cloud-init for disabled, RAID, and raw modes and exercise
 storage handling with mocked disk tools. Inspection failures must stop preparation
 before formatting, RAID creation, mounting, or permission changes.
+
+### Example 5: Create VMs from a disk snapshot
+
+Treat `boot_disk_snapshot_id` as a creation-time setting. Setting, changing, or
+removing it for an existing deployment replaces the boot disk and can cause
+data loss and VM interruption. Leave `boot_image_family` unset when using a snapshot.
+
+Set `boot_disk_snapshot_id` to initialize each VM with an independent boot disk
+created from the snapshot:
+
+```hcl
+preset   = "16vcpu-64gb"
+platform = "cpu-d3"
+
+boot_disk_snapshot_id = "computedisksnapshot-..."
+boot_disk_size_gb     = 500
+enable_local_disks    = false # Disable the B300 example's local disks for this CPU VM.
+
+users = [
+  {
+    user_name    = "admin"
+    ssh_key_path = "~/.ssh/id_rsa.pub"
+  }
+]
+
+public_ip      = true
+instance_count = 1
+```
+
+The snapshot must:
+
+* Be in the same project as the VM.
+* Be in `READY` state.
+* Fit within `boot_disk_size_gb`.
+* Support the boot disk's configured 4096-byte block size.
+* Contain an operating system compatible with the selected VM platform's CPU architecture.
+
+This is a full-disk clone, not a generalized image. The restored disk can retain
+the source VM's hostname, machine ID, SSH host keys, users, and cloud-init state.
+If cloud-init has already completed on the source disk, the `users` configuration
+above might not be applied to the restored VM. Prepare and sanitize the source
+disk before using its snapshot as a reusable VM baseline.
+
+Snapshots are project-scoped. For details, see
+[Managing disk snapshots in Compute](https://docs.nebius.com/compute/storage/disk-snapshots).
+
+#### Snapshot validation
+
+The existing provider requirement (`nebius/nebius >= 0.6.59`) is unchanged.
+The [v0.6.59 snapshot schema](https://github.com/nebius/terraform-provider-nebius/blob/v0.6.59/docs/data-sources/compute_v1_disk_snapshot.md)
+defines `status.content_size_bytes` as the logical size of the restored disk,
+not the physical snapshot storage usage. This is the value used by the size check.
+The [disk schema](https://github.com/nebius/terraform-provider-nebius/blob/v0.6.59/docs/resources/compute_v1_disk.md)
+supports `source_snapshot_id` as an alternative to `source_image_family`.
+The [provider implementation](https://github.com/nebius/terraform-provider-nebius/blob/v0.6.59/generated/nebius/compute/v1/disk_service.tfgen.go#L429-L443)
+marks changes to `source_snapshot_id` as requiring replacement.
+
+Run the credential-free plan tests from the repository root (Terraform 1.11.4 or newer):
+
+```bash
+terraform -chdir=vm-instance init -backend=false
+terraform -chdir=vm-instance validate
+terraform -chdir=vm-instance test -filter=tests/snapshot.tftest.hcl
+```
+
+The `VM snapshot checks` workflow runs these tests with the minimum provider
+version and the latest available version. Tests mock both providers and do not
+create VMs or disks. They check image defaults, snapshot selection, project and
+state checks, size boundaries, and invalid inputs; they do not verify guest boot
+or disk replacement against the live service.
