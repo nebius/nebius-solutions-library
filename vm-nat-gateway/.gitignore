@@ -1,0 +1,9 @@
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+lab.json
+controller-config.json
+controller-known-hosts
+*.log
+__pycache__/
