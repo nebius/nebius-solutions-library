@@ -63,6 +63,15 @@ class MetricsTests(unittest.TestCase):
                 for name in re.findall(r"nebius_nat_[a-z_]+(?=\{)", target["expr"]):
                     self.assertIn(name, output)
 
+    def test_error_counters_are_queried_separately(self):
+        # rate() removes metric names; one regex query would collide on node labels.
+        dashboard = json.loads((MODULE / "observability/dashboard.json").read_text())
+        panel = next(p for p in dashboard["panels"] if p["id"] == 5)
+        self.assertEqual(len(panel["targets"]), 4)
+        self.assertEqual(len({t["refId"] for t in panel["targets"]}), 4)
+        for target in panel["targets"]:
+            self.assertNotIn("__name__", target["expr"])
+
 
 if __name__ == "__main__":
     unittest.main()
