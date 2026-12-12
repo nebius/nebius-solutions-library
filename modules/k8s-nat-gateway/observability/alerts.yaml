@@ -1,0 +1,33 @@
+groups:
+  - name: nebius-nat-gateway
+    rules:
+      - alert: NatExporterUnavailable
+        expr: up{job="nebius-nat-gateway"} == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 'NAT exporter on {{ $labels.node }} is unreachable'
+      - alert: NatExporterDiscoveryEmpty
+        expr: absent(up{job="nebius-nat-gateway"})
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: NAT scrape job has no discovered targets
+      - alert: NatLocalHealthUnhealthyOrUnknown
+        expr: nebius_nat_healthy{job="nebius-nat-gateway"} == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 'NAT local health on {{ $labels.node }} is unhealthy, stale, or unavailable'
+      - alert: NatConntrackHigh
+        expr: nebius_nat_conntrack_entries{job="nebius-nat-gateway"} / nebius_nat_conntrack_limit{job="nebius-nat-gateway"} > 0.8
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'NAT conntrack usage on {{ $labels.node }} exceeds 80%'
+      - alert: NatMetricCollectionFailed
+        expr: nebius_nat_collector_success{job="nebius-nat-gateway"} == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 'NAT metric collector {{ $labels.collector }} failed on {{ $labels.node }}'

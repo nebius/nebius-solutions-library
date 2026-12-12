@@ -159,6 +159,9 @@ end-to-end recovery separately from local health status.
 
 ## Undo the routing change
 
+For per-gateway traffic, drops, conntrack usage, and local health dashboards,
+see [optional Prometheus and Grafana observability](observability/README.md).
+
 Before applying `enable_nat_gateway = false` or running `terraform destroy`,
 restore the worker subnet's previous routing using the instructions below.
 
