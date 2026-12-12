@@ -16,7 +16,7 @@ nat_gateway = {
 
 Direct module callers can set `enable_observability = true`. Review and apply
 the Terraform plan. Exporter changes do not change node cloud-init or require a
-node rollout. The separate continuous-health-check change does require a rollout.
+node rollout. Installing the continuous health timer on existing nodes does require a rollout.
 
 Add `scrape-config.yaml` to your existing Prometheus `scrape_configs`. The
 Prometheus service account needs list/watch Pod access in namespace nat-gateway.
@@ -45,8 +45,8 @@ a non-root user with all capabilities dropped and a read-only root filesystem.
   not NAT-only throughput; do not sum receive and transmit as useful bandwidth.
 - Conntrack entries and capacity apply to the host network namespace, including
   non-NAT connections. Interface drops do not measure conntrack insert failures.
-- Local health and its timestamp come from the continuous-health-check PR.
-  Without that change, health is unavailable and the health alert fires. Network
+- Local health and its timestamp come from the continuous health timer.
+  Until updated cloud-init is rolled out, health is unavailable and the health alert fires. Network
   and conntrack metrics still work with the original gateway setup.
 - Health older than 120 seconds, future timestamps, missing files, and a running
   or failed check never report healthy. A scrape succeeding does not prove NAT
