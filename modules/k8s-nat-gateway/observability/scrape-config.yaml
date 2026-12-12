@@ -1,0 +1,21 @@
+# Add to the existing Prometheus scrape_configs list. Prometheus needs RBAC to
+# list/watch Pods in nat-gateway and network access to the gateway internal IPs.
+- job_name: nebius-nat-gateway
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  kubernetes_sd_configs:
+    - role: pod
+      namespaces:
+        names: [nat-gateway]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_app]
+      regex: nat-gateway-metrics
+      action: keep
+    - source_labels: [__meta_kubernetes_pod_phase]
+      regex: Running
+      action: keep
+    - source_labels: [__meta_kubernetes_pod_container_port_name]
+      regex: metrics
+      action: keep
+    - source_labels: [__meta_kubernetes_pod_node_name]
+      target_label: node

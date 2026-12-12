@@ -1,0 +1,29 @@
+{
+  "uid": "nebius-nat-gateways",
+  "title": "Nebius NAT gateways",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {"from": "now-1h", "to": "now"},
+  "tags": ["nebius", "nat"],
+  "templating": {"list": [
+    {"name": "datasource", "type": "datasource", "query": "prometheus", "label": "Prometheus"},
+    {"name": "node", "type": "query", "label": "Gateway", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(up{job=\"nebius-nat-gateway\"}, node)", "refresh": 1, "multi": true, "includeAll": true, "allValue": ".*"}
+  ]},
+  "panels": [
+    {"id": 1, "title": "Exporter reachable", "type": "stat", "gridPos": {"x": 0, "y": 0, "w": 8, "h": 5}, "datasource": {"type": "prometheus", "uid": "${datasource}"}, "targets": [{"refId": "A", "expr": "up{job=\"nebius-nat-gateway\",node=~\"$node\"}", "legendFormat": "{{node}}"}], "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []}},
+    {"id": 2, "title": "Local forwarding health (fresh checks only)", "type": "stat", "gridPos": {"x": 8, "y": 0, "w": 8, "h": 5}, "datasource": {"type": "prometheus", "uid": "${datasource}"}, "targets": [{"refId": "A", "expr": "nebius_nat_healthy{job=\"nebius-nat-gateway\",node=~\"$node\"}", "legendFormat": "{{node}}"}], "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []}},
+    {"id": 3, "title": "Conntrack utilization", "type": "timeseries", "gridPos": {"x": 16, "y": 0, "w": 8, "h": 5}, "datasource": {"type": "prometheus", "uid": "${datasource}"}, "targets": [{"refId": "A", "expr": "nebius_nat_conntrack_entries{job=\"nebius-nat-gateway\",node=~\"$node\"} / nebius_nat_conntrack_limit{job=\"nebius-nat-gateway\",node=~\"$node\"}", "legendFormat": "{{node}}"}], "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0}, "overrides": []}},
+    {"id": 4, "title": "Gateway interface traffic (includes host traffic)", "type": "timeseries", "gridPos": {"x": 0, "y": 5, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "${datasource}"}, "targets": [{"refId": "A", "expr": "8 * rate(nebius_nat_network_receive_bytes_total{job=\"nebius-nat-gateway\",node=~\"$node\"}[$__rate_interval])", "legendFormat": "{{node}} receive"}, {"refId": "B", "expr": "8 * rate(nebius_nat_network_transmit_bytes_total{job=\"nebius-nat-gateway\",node=~\"$node\"}[$__rate_interval])", "legendFormat": "{{node}} transmit"}], "fieldConfig": {"defaults": {"unit": "bps", "min": 0}, "overrides": []}},
+    {"id": 5, "title": "Interface drops and errors", "type": "timeseries", "gridPos": {"x": 12, "y": 5, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "${datasource}"}, "targets": [
+      {"refId": "A", "expr": "rate(nebius_nat_network_receive_dropped_total{job=\"nebius-nat-gateway\",node=~\"$node\"}[$__rate_interval])", "legendFormat": "{{node}} receive drops"},
+      {"refId": "B", "expr": "rate(nebius_nat_network_transmit_dropped_total{job=\"nebius-nat-gateway\",node=~\"$node\"}[$__rate_interval])", "legendFormat": "{{node}} transmit drops"},
+      {"refId": "C", "expr": "rate(nebius_nat_network_receive_errors_total{job=\"nebius-nat-gateway\",node=~\"$node\"}[$__rate_interval])", "legendFormat": "{{node}} receive errors"},
+      {"refId": "D", "expr": "rate(nebius_nat_network_transmit_errors_total{job=\"nebius-nat-gateway\",node=~\"$node\"}[$__rate_interval])", "legendFormat": "{{node}} transmit errors"}
+    ], "fieldConfig": {"defaults": {"unit": "pps", "min": 0}, "overrides": []}},
+    {"id": 6, "title": "Health result age", "type": "timeseries", "gridPos": {"x": 0, "y": 13, "w": 12, "h": 7}, "datasource": {"type": "prometheus", "uid": "${datasource}"}, "targets": [{"refId": "A", "expr": "(time() - nebius_nat_health_timestamp_seconds{job=\"nebius-nat-gateway\",node=~\"$node\"}) and (nebius_nat_health_available{job=\"nebius-nat-gateway\",node=~\"$node\"} == 1)", "legendFormat": "{{node}}"}], "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}},
+    {"id": 7, "title": "Collector success", "type": "stat", "gridPos": {"x": 12, "y": 13, "w": 12, "h": 7}, "datasource": {"type": "prometheus", "uid": "${datasource}"}, "targets": [{"refId": "A", "expr": "nebius_nat_collector_success{job=\"nebius-nat-gateway\",node=~\"$node\"}", "legendFormat": "{{node}} {{collector}}"}], "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []}}
+  ]
+}
