@@ -600,9 +600,9 @@ Grafana bundled with Prometheus. If both implementations are enabled, both URLs
 use the same tunnel and agent. Both Grafana services use `ClusterIP`.
 
 **HTTPS and certificates.** For the generated tunnel URL, the browser verifies
-the TLS certificate served by the Nebius edge. Nebius handles DNS and the
-certificate for this hostname, so operators can use the URL without configuring
-either. The in-cluster agent opens a separate outbound TLS connection to the
+the TLS certificate served by the Nebius edge. Nebius manages DNS and the
+certificate for this hostname. Operators do not need to provision or renew the
+HTTPS certificate for the generated tunnel URL. The in-cluster agent opens a separate outbound TLS connection to the
 edge and forwards requests to the Grafana service over HTTP on port 80.
 The agent's IAM key authenticates that agent connection. Grafana authenticates
 the user. See [How Nebius Tunnels work](https://docs.nebius.com/tunnels/overview).
