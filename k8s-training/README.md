@@ -597,9 +597,15 @@ terraform output -json grafana_tunnel_urls
 
 The output keys are `nebius` for Grafana by Nebius and `prometheus` for the
 Grafana bundled with Prometheus. If both implementations are enabled, both URLs
-use the same tunnel and agent. The Grafana Kubernetes services remain
-`ClusterIP`; the agent opens an outbound TLS connection, so this does not create
-a `LoadBalancer`, `NodePort`, public node address, or inbound firewall rule.
+use the same tunnel and agent. Both Grafana services use `ClusterIP`.
+
+**HTTPS and certificates.** For the generated tunnel URL, the browser verifies
+the TLS certificate served by the Nebius edge. Nebius handles DNS and the
+certificate for this hostname, so operators can use the URL without configuring
+either. The in-cluster agent opens a separate outbound TLS connection to the
+edge and forwards requests to the Grafana service over HTTP on port 80.
+The agent's IAM key authenticates that agent connection. Grafana authenticates
+the user. See [How Nebius Tunnels work](https://docs.nebius.com/tunnels/overview).
 
 Opening a tunnel URL does not automatically sign the user in. For the first
 login, use username `admin` and the corresponding bootstrap password:
