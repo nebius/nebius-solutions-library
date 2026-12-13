@@ -1,0 +1,135 @@
+mock_provider "helm" {}
+mock_provider "kubernetes" {}
+mock_provider "kubectl" {}
+mock_provider "random" {}
+mock_provider "http" {}
+mock_provider "time" {}
+mock_provider "tls" {}
+mock_provider "units" {}
+
+override_resource {
+  override_during = plan
+  target          = nebius_tunnel_v1_tunnel.grafana[0]
+  values = {
+    id = "applicationtunnel-e00abcdef123456789"
+  }
+}
+
+variables {
+  tenant_id = "tenant-test-only"
+  parent_id = "project-test-only"
+  subnet_id = "vpcsubnet-test-only"
+  region    = "eu-west1"
+  iam_token = "test-token"
+  ssh_public_key = {
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest grafana-tunnel"
+  }
+  gpu_nodes_platform = "gpu-h200-sxm"
+  gpu_nodes_preset   = "8gpu-128vcpu-1600gb"
+  loki = {
+    enabled = false
+  }
+}
+
+run "nebius_grafana_only" {
+  command = plan
+
+  variables {
+    enable_grafana    = true
+    enable_prometheus = false
+  }
+
+  plan_options {
+    target = [nebius_tunnel_v1_tunnel.grafana]
+  }
+
+  assert {
+    condition     = local.grafana_tunnel_enabled && length(nebius_tunnel_v1_tunnel.grafana) == 1
+    error_message = "Grafana by Nebius must create one tunnel when tunneling is enabled."
+  }
+
+  assert {
+    condition     = length(output.grafana_tunnel_urls) == 1 && output.grafana_tunnel_urls["nebius"] == "https://nebiusgrafana-abcdef123456789.tunnel.applications.eu-west1.nebius.cloud"
+    error_message = "The Grafana by Nebius URL must follow the public Nebius Tunnel URL format."
+  }
+}
+
+run "prometheus_grafana_only" {
+  command = plan
+
+  variables {
+    enable_grafana    = false
+    enable_prometheus = true
+  }
+
+  plan_options {
+    target = [nebius_tunnel_v1_tunnel.grafana]
+  }
+
+  assert {
+    condition     = length(output.grafana_tunnel_urls) == 1 && output.grafana_tunnel_urls["prometheus"] == "https://prometheusgrafana-abcdef123456789.tunnel.applications.eu-west1.nebius.cloud"
+    error_message = "The Prometheus Grafana URL must follow the public Nebius Tunnel URL format."
+  }
+}
+
+run "both_grafana_implementations" {
+  command = plan
+
+  variables {
+    enable_grafana    = true
+    enable_prometheus = true
+  }
+
+  plan_options {
+    target = [nebius_tunnel_v1_tunnel.grafana]
+  }
+
+  assert {
+    condition     = length(nebius_tunnel_v1_tunnel.grafana) == 1 && length(output.grafana_tunnel_urls) == 2
+    error_message = "Both Grafana implementations must share one tunnel and receive two URLs."
+  }
+
+  assert {
+    condition     = toset(keys(output.grafana_tunnel_urls)) == toset(["nebius", "prometheus"])
+    error_message = "Both Grafana implementations must receive public URLs."
+  }
+}
+
+run "tunnel_explicitly_disabled" {
+  command = plan
+
+  variables {
+    enable_grafana    = true
+    enable_prometheus = true
+    grafana_tunnel = {
+      enabled = false
+    }
+  }
+
+  plan_options {
+    target = [nebius_tunnel_v1_tunnel.grafana]
+  }
+
+  assert {
+    condition     = !local.grafana_tunnel_enabled && length(nebius_tunnel_v1_tunnel.grafana) == 0 && length(output.grafana_tunnel_urls) == 0
+    error_message = "Disabling the tunnel must create no tunnel and publish no URLs."
+  }
+}
+
+run "no_grafana_enabled" {
+  command = plan
+
+  variables {
+    enable_grafana    = false
+    enable_prometheus = false
+  }
+
+  plan_options {
+    target = [nebius_tunnel_v1_tunnel.grafana]
+  }
+
+  assert {
+    condition     = !local.grafana_tunnel_enabled && length(nebius_tunnel_v1_tunnel.grafana) == 0 && length(output.grafana_tunnel_urls) == 0
+    error_message = "No tunnel must be created when neither Grafana implementation is enabled."
+  }
+}
