@@ -599,6 +599,14 @@ The output keys are `nebius` for Grafana by Nebius and `prometheus` for the
 Grafana bundled with Prometheus. If both implementations are enabled, both URLs
 use the same tunnel and agent. Both Grafana services use `ClusterIP`.
 
+**Kubernetes API access during installation.** Terraform uses the cluster's
+public API endpoint to create the agent's Secret and install its Helm chart.
+We verified this with `mk8s_cluster_public_endpoint = true`. Installation on
+a cluster with only a private API endpoint is unverified and may fail because
+the recipe's shared providers select the public endpoint. Once installed, the
+agent connects outbound to Nebius. Dashboard viewers only need the Grafana URL
+and their Grafana credentials.
+
 **HTTPS and certificates.** For the generated tunnel URL, the browser verifies
 the TLS certificate served by the Nebius edge. Nebius manages DNS and the
 certificate for this hostname. Operators do not need to provision or renew the
