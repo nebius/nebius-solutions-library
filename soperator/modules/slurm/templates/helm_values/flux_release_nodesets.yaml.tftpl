@@ -7,8 +7,15 @@ nodesets:
   namespace: ${namespace}
   releaseName: ${release_name}
 
-  values: %{ if length(nodesets) == 0 ~}{}
+  values: %{ if length(nodesets) == 0 && ubuntu_version == null && cuda_version == null ~}{}
   %{~ else }
+    %{~ if ubuntu_version != null ~}
+    ubuntuVersion: ${jsonencode(ubuntu_version)}
+    %{~ endif ~}
+    %{~ if cuda_version != null ~}
+    cudaVersion: ${jsonencode(cuda_version)}
+    %{~ endif ~}
+    %{~ if length(nodesets) > 0 ~}
     clusterName: ${jsonencode(cluster_name)}
     nodesets:
       %{~ for i, nodeset in nodesets ~}
@@ -343,4 +350,5 @@ nodesets:
               && { chmod -R a+rw /volume-mount/enroot/cache || true; }
           %{~ endif ~}
       %{~ endfor ~}
+    %{~ endif ~}
   %{~ endif ~}
