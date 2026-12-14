@@ -2,12 +2,15 @@ name: 'Terraform'
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'k8s-training/**'
       - 'wireguard/**'
       - 'dsvm/**'
       - 'bastion/**'
       - 'modules/**'
+      - '.github/workflows/terraform.yml'
+      - '.github/scripts/fatal-node-events.jq'
 #  schedule:
 #    - cron: '30 * * * *'
 
@@ -21,9 +24,11 @@ env:
 
 jobs:
   detect-changes:
+    if: (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:skip-gpu-tests'
     runs-on: ubuntu-latest
     outputs:
       solutions: ${{ steps.parse-changed-files.outputs.solutions }}
+      skip_gpu_tests: ${{ steps.parse-changed-files.outputs.skip_gpu_tests }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
@@ -47,6 +52,7 @@ jobs:
         id: parse-changed-files
         env:
           ALL_CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
+          SKIP_GPU_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'ci:skip-gpu-tests') }}
         run: |
           pattern='^(k8s-training|wireguard|bastion|dsvm)$'
           matched=()
@@ -67,6 +73,14 @@ jobs:
             json=$(printf '%s\n' "${matched[@]}" | awk 'NF && !seen[$0]++' | jq -R . | jq -s -c .)
           fi
 
+          skip_gpu_tests=false
+          if [[ "$SKIP_GPU_TESTS" == "true" ]] && jq -e 'index("k8s-training") != null' <<< "$json" >/dev/null; then
+            skip_gpu_tests=true
+            json=$(jq -c 'map(select(. != "k8s-training"))' <<< "$json")
+            echo "::warning::ci:skip-gpu-tests: k8s-training live apply tests are skipped; plan-only and NAT regression checks still run."
+            echo "GPU-dependent k8s-training integration tests explicitly skipped by PR label. Plan-only and NAT regression tests remain enabled." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "skip_gpu_tests=$skip_gpu_tests" >> "$GITHUB_OUTPUT"
           echo "solutions=$json" >> "$GITHUB_OUTPUT"
     
   terraform-format:
@@ -80,6 +94,9 @@ jobs:
 
     - name: Test backend environment setup without cloud access
       run: python3 -m unittest discover -s k8s-training/tests -p 'test_*.py'
+
+    - name: Test NAT health repair and metrics without cloud access
+      run: python3 -m unittest discover -s modules/k8s-nat-gateway/tests -p 'test_*.py'
 
     - name: Setup Terraform
       uses: hashicorp/setup-terraform@v3
@@ -104,6 +121,33 @@ jobs:
     # Checks that all Terraform configuration files adhere to a canonical format
     - name: Terraform Format
       run: terraform fmt -check -recursive .
+
+  k8s-plan-only:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.skip_gpu_tests == 'true'
+    name: 'Terraform k8s-training (plan-only; GPU tests skipped)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Plan tests use synthetic IDs and overridden data. No cloud credentials.
+      NEBIUS_IAM_TOKEN: test-token
+    steps:
+    - uses: actions/checkout@v4
+    - uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: "v1.11.4"
+        terraform_wrapper: false
+    - name: Initialize plan-test providers
+      run: terraform -chdir=k8s-training init -backend=false -input=false
+    - name: Run plan-only coverage without GPU provisioning
+      run: |
+        terraform -chdir=k8s-training test \
+          -filter=tests/gb300.tftest.hcl \
+          -filter=tests/preemptible-pricing.tftest.hcl \
+          -filter=tests/nat-gateway.tftest.hcl
+    - name: Record skipped coverage
+      if: always()
+      run: echo "Live k8s-training and KubeRay apply/NCCL tests were explicitly skipped by ci:skip-gpu-tests. This job does not validate GPU provisioning or NCCL." >> "$GITHUB_STEP_SUMMARY"
 
   approve_terraform:
     needs: [terraform-format, detect-changes]
@@ -283,26 +327,14 @@ jobs:
                   '
             )"
 
-            if [ -n "${node_group_json}" ] && printf '%s\n' "${node_group_json}" | jq -e '
-              (.status.events // [])
-              | map(.last_occurrence)
-              | any(
-                  (.code == "ComputeInstanceCreationFailed") or
-                  (.code == "NodeNotFound" and ((.message // "") | contains("STOPPED for longer than")))
-                )
-            ' >/dev/null; then
-              echo "Detected fatal GPU node provisioning event for ${gpu_node_group_name}"
-              printf '%s\n' "${node_group_json}" | jq -r '
-                (.status.events // [])
-                | map(.last_occurrence)
-                | map(select(
-                    (.code == "ComputeInstanceCreationFailed") or
-                    (.code == "NodeNotFound" and ((.message // "") | contains("STOPPED for longer than")))
-                  ))
-                | .[]
-              '
-              stop_test
-              exit 1
+            if [ -n "${node_group_json}" ]; then
+              fatal_events="$(printf '%s\n' "${node_group_json}" | jq -c -f ../.github/scripts/fatal-node-events.jq)"
+              if [ "${fatal_events}" != '[]' ]; then
+                echo "::error::GPU provisioning failed for ${gpu_node_group_name}; inspect the service error below"
+                printf '%s\n' "${fatal_events}" | jq '.[]'
+                stop_test
+                exit 1
+              fi
             fi
           fi
 
@@ -338,7 +370,7 @@ jobs:
       group: project-e02s5a0dpr00nk11bgb0p9
     runs-on: ubuntu-latest
     needs: [terraform, detect-changes]
-    if: always() && needs.terraform.result && needs.detect-changes.outputs.solutions != '[]'
+    if: always() && needs.detect-changes.result == 'success' && needs.terraform.result && needs.detect-changes.outputs.solutions != '[]'
     steps:
     - name: Status of the tf tests
       run: echo TF Matrix Job result is ${{ needs.terraform.result }}

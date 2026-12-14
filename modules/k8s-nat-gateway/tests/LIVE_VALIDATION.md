@@ -57,3 +57,25 @@ before the test and canceled after cleanup.
 Reboots, kubelet restarts, rolling upgrades, persistent failed repairs, saturated
 conntrack, sustained throughput, and automatic unhealthy-backend withdrawal are
 outside this run. Unhealthy-backend withdrawal is not implemented by this module.
+
+## CI follow-up: December 14
+
+PR #1370's live k8s-training job exceeded its 110-minute deadline while waiting
+for an H200 node. The surviving node group reported `NotEnoughResources` and
+`NodeProvisioningTimeout`; this was GPU provisioning failure, not a NAT assertion.
+The watchdog recognized older event names only. It now also recognizes
+`ComputeInstanceOperationFailed` errors and stopped-node provisioning timeouts,
+while ignoring historical failures on a fully ready group.
+
+The explicit `ci:skip-gpu-tests` PR label replaces the GPU-dependent k8s-training
+and KubeRay apply/NCCL suites with 26 plan-only checks. It does not certify live
+GPU provisioning or NCCL. Removing the label restores the full live suite; other
+solutions retain their live tests. The workflow logs the skip and lists it in the
+job summary. NAT health/metrics tests run without cloud credentials regardless
+of the label.
+
+Local checks passed: 26 Terraform plan tests, 14 NAT regression tests, and 33
+environment/watchdog/CI-selection tests. The fixed event filter also identified
+the stopped-node timeout on the actual failed CI node group using a read-only
+query. These checks supplement, rather than replace, the CPU NAT live validation
+above.
