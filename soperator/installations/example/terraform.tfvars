@@ -21,6 +21,9 @@ iam_merge_request_url = ""
 # Don't change the default value without a reason.
 slurm_operator_version = "5.1.0"
 
+# Soperator images default to Ubuntu 24.04. Uncomment to use Ubuntu 26.04 on a CPU-only cluster with an empty jail.
+# ubuntu_version = "26.04"
+
 # Whether the Soperator version is stable or not.
 # Used for selecting the container registry for pulling Helm charts and container images.
 slurm_operator_stable = true

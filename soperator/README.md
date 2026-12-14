@@ -97,6 +97,15 @@ Login `size` and `autoscaling` control pod replicas/HPA. Login VM autoscaling in
 allows up to 100, provisioning additional nodes for pending pods. CPU, memory, and disk requests retain Kubernetes and
 sidecar reserves.
 
+Soperator images default to Ubuntu 24.04. For a CPU-only cluster with an empty jail, set `ubuntu_version = "26.04"` to
+select Ubuntu 26.04 for the Slurm containers and jail. This option is available in every supported region. Any GPU node
+group, including one scaled to zero, requires Ubuntu 24.04. MK8s node images are configured separately.
+
+An existing jail keeps its installed OS when you change `ubuntu_version`. To migrate it, schedule downtime, drain jobs,
+and back up the jail. Apply the new `ubuntu_version` with `maintenance = "downscaleAndOverwritePopulateJail"`.
+This rebuilds the jail from the selected image and deletes files absent from that image. Wait for the new populate-jail
+job to succeed, restore any required site data, then apply `maintenance = "none"` to resume service.
+
 ### 4. (Optional) Create Storage Infrastructure
 
 Create a "jail" filesystem - a shared filesystem for all Slurm nodes.

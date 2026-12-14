@@ -1,4 +1,6 @@
 locals {
+  platform_cuda_versions = coalesce(var.platform_cuda_versions, {})
+
   supported_gpu_driver_presets_by_k8s = {
     "1.35" = {
       gpu-l40s-a     = ["cuda13.0"]
@@ -39,8 +41,13 @@ locals {
 
   worker_cuda_versions = distinct(compact([
     for worker in var.slurm_nodeset_workers :
-    startswith(worker.resource.platform, "gpu-") ? lookup(var.platform_cuda_versions, worker.resource.platform, null) : null
+    startswith(worker.resource.platform, "gpu-") ? lookup(local.platform_cuda_versions, worker.resource.platform, null) : null
   ]))
+
+  cuda_version = (local.gpu_enabled
+    ? try(local.worker_cuda_versions[0], null)
+    : lookup(local.platform_cuda_versions, var.slurm_nodeset_workers[0].resource.platform, null)
+  )
 
   worker_driver_versions = distinct(compact([
     for worker in var.slurm_nodeset_workers :
@@ -77,9 +84,9 @@ resource "terraform_data" "check_driver_presets" {
     }
 
     precondition {
-      condition = length(setsubtract(
+      condition = var.platform_cuda_versions == null || length(setsubtract(
         toset(local.worker_gpu_platforms_all),
-        toset(keys(var.platform_cuda_versions))
+        toset(keys(local.platform_cuda_versions))
       )) == 0
       error_message = format(
         "Missing CUDA version (13.X.Y form) for GPU platform(s): %s",
@@ -87,7 +94,7 @@ resource "terraform_data" "check_driver_presets" {
           ", ",
           setsubtract(
             toset(local.worker_gpu_platforms_all),
-            toset(keys(var.platform_cuda_versions))
+            toset(keys(local.platform_cuda_versions))
           )
         )
       )

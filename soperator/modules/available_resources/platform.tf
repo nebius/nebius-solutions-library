@@ -62,4 +62,12 @@ locals {
       local.regions.eu-north1,
     ]
   })
+
+  ubuntu_versions_by_region_platform = {
+    for region in values(local.regions) : region => {
+      for platform, regions in local.platform_regions :
+      platform => startswith(platform, "cpu-") ? ["24.04", "26.04"] : ["24.04"]
+      if contains(regions, region)
+    }
+  }
 }

@@ -18,6 +18,11 @@ output "platform_regions" {
   value       = local.platform_regions
 }
 
+output "ubuntu_versions_by_region_platform" {
+  description = "Allowed Soperator image Ubuntu versions by region and compute platform."
+  value       = local.ubuntu_versions_by_region_platform
+}
+
 output "cpu_platform_by_platform" {
   description = "Map of binary-compatible CPU platform grouped by Nebius platform."
   value       = local.cpu_platform_by_platform

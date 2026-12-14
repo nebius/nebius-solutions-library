@@ -70,6 +70,14 @@ locals {
     }
   })
 
+  cluster_platforms = toset(concat(
+    [var.slurm_nodeset_system.resource.platform, var.slurm_nodeset_controller.resource.platform],
+    var.slurm_nodeset_workers[*].resource.platform,
+    local.login_node_group.node_group_enabled ? [local.login_platform] : [],
+    var.accounting_enabled ? var.slurm_nodeset_accounting[*].resource.platform : [],
+    local.slurm_nodeset_nfs[*].resource.platform,
+  ))
+
   # Pull the jail image on a node matching the workers' binary architecture.
   # x86 clusters retain their historical system-node placement.
   populate_jail_node_filter_name = local.login_on_worker_nodes ? "worker" : contains(local.slurm_worker_cpu_platforms, "arm64") ? "login" : "system"
@@ -605,7 +613,8 @@ module "slurm" {
   opentelemetry_delete_jail_logs_min_age    = var.opentelemetry_delete_jail_logs_min_age
 
   use_preinstalled_gpu_drivers      = var.use_preinstalled_gpu_drivers
-  cuda_version                      = lookup(var.platform_cuda_versions, local.slurm_nodeset_workers[0].resource.platform)
+  ubuntu_version                    = var.ubuntu_version
+  cuda_version                      = local.cuda_version
   controller_state_on_filestore     = var.controller_state_on_filestore
   accounting_storage_size_gibibytes = var.accounting_storage_size_gibibytes
 
