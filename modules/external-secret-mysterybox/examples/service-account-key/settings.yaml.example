@@ -1,0 +1,12 @@
+kubeconfig_path: /absolute/path/to/.kube/config
+kube_context: your-mk8s-context
+mysterybox_secret_id: mbsec-...
+
+# false reuses a shared operator. Set to true only for an installation this state will own.
+install_eso: false
+
+namespace: my-app
+secret_store_name: nebius-mysterybox
+target_secret_name: my-app-secret
+service_account_credentials_secret_name: nebius-mysterybox-sa-credentials
+service_account_credentials_secret_key: subject-credentials.json
