@@ -107,7 +107,60 @@ through the gateway. This applies to every resource in that subnet.
    belongs to `public_ip_cidrs`. Then start a Pod on a private worker using an
    uncached image to verify container image pulls.
 
+## Runtime health and repair
+
+Gateway nodes run `nebius-nat-gateway-health.timer` independently of kubelet.
+It starts 30 seconds after boot and checks again 15 seconds after each check
+finishes. Checks verify the default-route interface, forwarding sysctls, and
+the module's NAT and forwarding rules. Healthy checks leave the rules alone.
+
+When a check fails, the service reapplies the gateway setup and verifies it
+again. Setup is serialized with kubelet's startup hook. Verification and repair
+commands have timeouts, and the timer retries after failures. The service does
+not flush other chains, restart kubelet, or change load-balancer membership.
+
+Inspect health on a gateway node:
+
+```sh
+systemctl status nebius-nat-gateway-health.timer
+journalctl -u nebius-nat-gateway-health.service --since '10 minutes ago'
+cat /run/nebius-nat-gateway/health
+```
+
+The health file contains `checking`, `healthy`, or `unhealthy`, followed by a
+Unix timestamp. Alert on failed service executions and stale health timestamps;
+a stale `healthy` result does not establish current health. A failed repair
+requires operator investigation. These checks verify local configuration, not
+end-to-end worker traffic, upstream connectivity, or conntrack capacity. A node
+can remain Kubernetes Ready after a repair failure; automatic unhealthy-backend
+withdrawal is not implemented.
+
+Existing gateways need the updated cloud-init configuration applied through a
+node-group rollout. Test in a sandbox before updating production gateways.
+
+### Tests
+
+Run the host-script tests without cloud access or root privileges:
+
+```sh
+python3 -m unittest discover -s modules/k8s-nat-gateway/tests -v
+```
+
+The tests execute the health and verification scripts with mocked host commands.
+They cover disabled forwarding, missing rules, interface changes, failed repairs,
+recovery on the next check, timeouts, and successful setup followed by failed
+verification. They do not validate real iptables or systemd behavior.
+
+Before release, use disposable gateway nodes to disable forwarding and remove
+only the module's NAT jump rule. Confirm the timer restores both and that TCP
+and UDP traffic from a private worker recovers. Also test reboot, kubelet
+restart, persistent repair failure, and a gateway rolling upgrade. Measure
+end-to-end recovery separately from local health status.
+
 ## Undo the routing change
+
+For per-gateway traffic, drops, conntrack usage, and local health dashboards,
+see [optional Prometheus and Grafana observability](observability/README.md).
 
 Before applying `enable_nat_gateway = false` or running `terraform destroy`,
 restore the worker subnet's previous routing using the instructions below.

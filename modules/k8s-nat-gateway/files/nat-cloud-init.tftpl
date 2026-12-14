@@ -19,6 +19,9 @@ write_files:
       set -eu
       . /etc/default/nebius-nat-gateway
       mkdir -p /run/nebius-nat-gateway
+      # Kubelet startup and the health timer can both request a repair.
+      exec 9>/run/nebius-nat-gateway/setup.lock
+      flock -w 5 9
       iface=$(ip -4 route show default | awk 'NR==1 {print $5}')
       [ -n "$iface" ]
       [ -n "$WORKER_CIDRS" ]
@@ -56,6 +59,8 @@ write_files:
       [ -n "$WORKER_CIDRS" ]
       [ "$(sysctl -n net.ipv4.ip_forward)" = 1 ]
       iface=$(cat /run/nebius-nat-gateway/interface)
+      [ -n "$iface" ]
+      [ "$iface" = "$(ip -4 route show default | awk 'NR==1 {print $5}')" ]
       [ "$(sysctl -n net.ipv4.conf.$iface.forwarding)" = 1 ]
       [ "$(sysctl -n net.ipv4.conf.all.rp_filter)" = 0 ]
       [ "$(sysctl -n net.ipv4.conf.$iface.rp_filter)" = 0 ]
@@ -69,8 +74,69 @@ write_files:
         iptables -w 2 -t filter -C NEBIUS_NAT_GATEWAY -i "$iface" -o "$iface" -d "$cidr" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
       done
 
+  - path: /usr/local/lib/nebius-nat-gateway/health.sh
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      mkdir -p /run/nebius-nat-gateway
+      status=/run/nebius-nat-gateway/health
+      # Publish failure first so a timeout cannot leave a stale healthy result.
+      printf 'checking %s\n' "$(date +%s)" > "$status"
+      if timeout 10 /usr/local/lib/nebius-nat-gateway/verify.sh; then
+        printf 'healthy %s\n' "$(date +%s)" > "$status"
+        exit 0
+      fi
+      echo "NAT gateway unhealthy; attempting local rule and sysctl repair" >&2
+      if timeout 20 /usr/local/lib/nebius-nat-gateway/setup.sh &&
+          timeout 10 /usr/local/lib/nebius-nat-gateway/verify.sh; then
+        printf 'healthy %s\n' "$(date +%s)" > "$status"
+        echo "NAT gateway health restored"
+        exit 0
+      fi
+      printf 'unhealthy %s\n' "$(date +%s)" > "$status"
+      echo "NAT gateway repair failed; operator intervention required" >&2
+      exit 1
+
+  - path: /etc/systemd/system/nebius-nat-gateway-health.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Verify and repair NAT gateway forwarding
+      After=network-online.target
+      Wants=network-online.target
+      # Retry indefinitely through the timer, including after repair failures.
+      StartLimitIntervalSec=0
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/lib/nebius-nat-gateway/health.sh
+      TimeoutStartSec=45
+
+  - path: /etc/systemd/system/nebius-nat-gateway-health.timer
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Check NAT gateway health periodically
+
+      [Timer]
+      OnBootSec=30s
+      OnUnitInactiveSec=15s
+      AccuracySec=1s
+      Unit=nebius-nat-gateway-health.service
+
+      [Install]
+      WantedBy=timers.target
+
   - path: /etc/default/nebius-nat-gateway
     owner: root:root
     permissions: '0644'
     content: |
       WORKER_CIDRS='${join(" ", worker_cidrs)}'
+
+runcmd:
+  - [ systemctl, daemon-reload ]
+  - [ systemctl, enable, --now, nebius-nat-gateway-health.timer ]
