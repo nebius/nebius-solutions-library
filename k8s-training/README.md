@@ -598,6 +598,7 @@ terraform output -json grafana_tunnel_urls
 The output keys are `nebius` for Grafana by Nebius and `prometheus` for the
 Grafana bundled with Prometheus. If both implementations are enabled, both URLs
 use the same tunnel and agent. Both Grafana services use `ClusterIP`.
+Other recipes can publish their own HTTP services with the [Nebius Tunnel module](../modules/nebius-tunnel).
 
 **Kubernetes API access during installation.** Terraform uses the cluster's
 public API endpoint to create the agent's Secret and install its Helm chart.

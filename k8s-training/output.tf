@@ -21,7 +21,7 @@ output "prometheus_grafana_password" {
 
 output "grafana_tunnel_urls" {
   description = "Public HTTPS Grafana URLs keyed by implementation; empty when Grafana tunneling is disabled or no Grafana implementation is enabled."
-  value       = local.grafana_tunnel_urls
+  value       = local.grafana_tunnel_enabled ? module.grafana_tunnel[0].urls : tomap({})
 }
 
 output "grafana_service_account" {

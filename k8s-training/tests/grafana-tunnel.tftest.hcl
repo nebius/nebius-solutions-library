@@ -7,9 +7,13 @@ mock_provider "time" {}
 mock_provider "tls" {}
 mock_provider "units" {}
 
+override_module {
+  target = module.o11y
+}
+
 override_resource {
   override_during = plan
-  target          = nebius_tunnel_v1_tunnel.grafana[0]
+  target          = module.grafana_tunnel[0].nebius_tunnel_v1_tunnel.this
   values = {
     id = "applicationtunnel-e00abcdef123456789"
   }
@@ -40,11 +44,11 @@ run "nebius_grafana_only" {
   }
 
   plan_options {
-    target = [nebius_tunnel_v1_tunnel.grafana]
+    target = [module.grafana_tunnel]
   }
 
   assert {
-    condition     = local.grafana_tunnel_enabled && length(nebius_tunnel_v1_tunnel.grafana) == 1
+    condition     = local.grafana_tunnel_enabled && length(module.grafana_tunnel) == 1
     error_message = "Grafana by Nebius must create one tunnel when tunneling is enabled."
   }
 
@@ -63,7 +67,7 @@ run "prometheus_grafana_only" {
   }
 
   plan_options {
-    target = [nebius_tunnel_v1_tunnel.grafana]
+    target = [module.grafana_tunnel]
   }
 
   assert {
@@ -81,11 +85,11 @@ run "both_grafana_implementations" {
   }
 
   plan_options {
-    target = [nebius_tunnel_v1_tunnel.grafana]
+    target = [module.grafana_tunnel]
   }
 
   assert {
-    condition     = length(nebius_tunnel_v1_tunnel.grafana) == 1 && length(output.grafana_tunnel_urls) == 2
+    condition     = length(module.grafana_tunnel) == 1 && length(output.grafana_tunnel_urls) == 2
     error_message = "Both Grafana implementations must share one tunnel and receive two URLs."
   }
 
@@ -107,11 +111,11 @@ run "tunnel_explicitly_disabled" {
   }
 
   plan_options {
-    target = [nebius_tunnel_v1_tunnel.grafana]
+    target = [module.grafana_tunnel]
   }
 
   assert {
-    condition     = !local.grafana_tunnel_enabled && length(nebius_tunnel_v1_tunnel.grafana) == 0 && length(output.grafana_tunnel_urls) == 0
+    condition     = !local.grafana_tunnel_enabled && length(module.grafana_tunnel) == 0 && length(output.grafana_tunnel_urls) == 0
     error_message = "Disabling the tunnel must create no tunnel and publish no URLs."
   }
 }
@@ -125,11 +129,11 @@ run "no_grafana_enabled" {
   }
 
   plan_options {
-    target = [nebius_tunnel_v1_tunnel.grafana]
+    target = [module.grafana_tunnel]
   }
 
   assert {
-    condition     = !local.grafana_tunnel_enabled && length(nebius_tunnel_v1_tunnel.grafana) == 0 && length(output.grafana_tunnel_urls) == 0
+    condition     = !local.grafana_tunnel_enabled && length(module.grafana_tunnel) == 0 && length(output.grafana_tunnel_urls) == 0
     error_message = "No tunnel must be created when neither Grafana implementation is enabled."
   }
 }
