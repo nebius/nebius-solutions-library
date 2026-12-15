@@ -3,24 +3,28 @@
 Publish public HTTPS endpoints for internal HTTP services through one [Nebius Tunnel (preview)](https://docs.nebius.com/tunnels). The module installs an agent in an existing namespace, creates its service account, and grants it the `applicationtunnel.agent` role on this tunnel. Configure the Nebius, Kubernetes, and Helm providers in the calling recipe.
 
 ```hcl
-module "dashboard_tunnel" {
+module "service_tunnel" {
   source = "../modules/nebius-tunnel"
 
   parent_id = var.parent_id
   region    = var.region
-  name      = "team-dashboard-tunnel"
-  title     = "Team dashboard"
-  namespace = "monitoring"
+  name      = "team-services-tunnel"
+  title     = "Team services"
+  namespace = "tools"
   services = {
-    dashboard = {
-      name   = "dashboard"
-      target = "dashboard.monitoring.svc.cluster.local:80"
+    docs = {
+      name   = "docs"
+      target = "docs.tools.svc.cluster.local:80"
+    }
+    status = {
+      name   = "status"
+      target = "status.tools.svc.cluster.local:8080"
     }
   }
 }
 
-output "dashboard_url" {
-  value = module.dashboard_tunnel.urls["dashboard"]
+output "service_urls" {
+  value = module.service_tunnel.urls
 }
 ```
 
