@@ -116,10 +116,30 @@ Terraform replaces the single worker `0.0.0.0/0` route with 16 routes that exclu
 `169.254.0.0/16`. The route table ID stays the same, so an already attached worker
 subnet does not need to be reattached. Gateway nodes and public IPs are unchanged.
 
+Before applying, check existing custom routes for duplicate destination CIDRs
+or changes in routing precedence. The most specific route wins.
+
 Apply during a suitable change window: the route replacement is not atomic, so
 outbound routing may change while the routes converge. Check the plan for 16
 route creations and deletion of the old catch-all route. Remove any separately
 managed route that would still send link-local traffic to the NAT gateway.
+
+### Post-upgrade checks
+
+From a Pod on a private worker (`hostNetwork: false`) with `dig` and `curl`
+installed, verify DNS resolution and metadata isolation.
+
+```sh
+dig +short example.com A
+dig +short kubernetes.default.svc.cluster.local A
+curl --noproxy '*' -sS --connect-timeout 2 --max-time 4 \
+  -H 'Metadata: true' -o /dev/null -w 'HTTP %{http_code}\n' \
+  http://169.254.169.254/v1/instance-data/id
+```
+
+Both DNS queries should resolve. With Pod metadata access blocked, the metadata
+request should time out or fail to connect. Curl reports `000` when no HTTP
+response is received.
 
 ## Undo the routing change
 
