@@ -127,6 +127,22 @@ enabled. The Marketplace application supplies discovery in either case.
 
 For nodes without preinstalled drivers, the recipe uses GPU Operator instead.
 
+### Custom resource labels
+
+Add custom Nebius resource labels to the MK8s cluster
+and its node groups. They are useful for cost allocation, ownership, and
+filtering with the Nebius CLI.
+
+```hcl
+cluster_labels   = { team = "ml-platform", env = "dev" }
+cpu_nodes_labels = { node-type = "cpu" }
+gpu_nodes_labels = { node-type = "gpu" } # also applies to GB300 node groups
+```
+
+The recipe's own `library-solution = k8s-training` label (and the GB300
+`nebius.com/nvlink-instance-group` label) always takes precedence over a custom
+label with the same key.
+
 ### Preemptible node pricing
 
 Regular GPU node groups continue to use Nebius's implicit on-demand default.

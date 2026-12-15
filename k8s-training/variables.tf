@@ -28,6 +28,24 @@ variable "cluster_name" {
   default     = "k8s-training"
 }
 
+variable "cluster_labels" {
+  description = "Custom resource labels added to the MK8s cluster. The library's own 'library-solution' label always takes precedence."
+  type        = map(string)
+  default     = {}
+}
+
+variable "cpu_nodes_labels" {
+  description = "Custom resource labels added to the CPU node group. The library's own 'library-solution' label always takes precedence."
+  type        = map(string)
+  default     = {}
+}
+
+variable "gpu_nodes_labels" {
+  description = "Custom resource labels added to every GPU node group, including GB300 node groups. The library's own labels always take precedence."
+  type        = map(string)
+  default     = {}
+}
+
 variable "k8s_version" {
   description = "Kubernetes version to be used in the cluster. Leave null to use backend default (recommended), or choose 1.31 or above."
   type        = string
