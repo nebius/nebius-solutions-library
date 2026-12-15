@@ -2,6 +2,14 @@ run "custom_nat_gateway_apply" {
   command = apply
 
   assert {
+    condition = (
+      nebius_vpc_v1_subnet.gateway_subnet.route_table_id == nebius_vpc_v1_route.gateway_egress.parent_id &&
+      nebius_vpc_v1_route.gateway_egress.next_hop.default_egress_gateway == true
+    )
+    error_message = "The gateway subnet must route directly to the Nebius egress gateway."
+  }
+
+  assert {
     condition     = nebius_vpc_v1_subnet.private_subnet.route_table_id == nebius_vpc_v1_route_table.nat_gateway_table.id
     error_message = "Private subnet is not associated with the custom NAT gateway route table."
   }

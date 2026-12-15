@@ -6,6 +6,7 @@ on:
       - 'custom-nat-gateway/**'
       - 'modules/cloud-init/nat-gateway-cloud-init.tftpl'
       - 'modules/cloud-init/private-vm-cloud-init.tftpl'
+      - 'modules/k8s-nat-gateway/files/nat-cloud-init.tftpl'
       - '.github/workflows/custom-nat-gateway.yml'
 
 permissions:

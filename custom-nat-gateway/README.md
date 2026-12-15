@@ -5,7 +5,7 @@ This example deploys a custom NAT gateway in Nebius AI Cloud.
 It creates:
 
 * resources inside an existing VPC network
-* a gateway subnet for the NAT VM
+* a gateway subnet with a dedicated route table pointing to the Nebius default egress gateway
 * a private workload subnet
 * a private `/32` allocation for the gateway VM
 * a public `/32` allocation for the gateway VM
@@ -14,11 +14,16 @@ It creates:
 
 The gateway VM must stay in its own subnet. The private route table belongs on the workload subnet only. If you attach it to the gateway subnet, the gateway routes to itself and stops working.
 
+This example uses one VM, so a gateway outage interrupts outbound access.
+For an HA gateway on Managed Kubernetes, see [k8s-nat-gateway](../modules/k8s-nat-gateway/).
+The VM runs the same host setup and verification scripts through systemd instead of kubelet.
+They select the default-route interface, configure forwarding and restrict masquerading to the workload subnet's IPv4 pool CIDRs.
+
 ## Prerequisites
 
 1. Install [Nebius CLI](https://docs.nebius.com/cli/).
 2. Configure a Nebius CLI profile with access to the target project.
-3. Install [Terraform](https://www.terraform.io/).
+3. Install [Terraform](https://www.terraform.io/) 1.7 or newer and use the public `nebius/nebius` provider 0.6.70 or newer.
 4. Install `jq`.
 
 The CLI, Bash and `jq` are used by the optional `environment.sh` setup helper.
@@ -77,8 +82,8 @@ The flow is:
 3. Create a private workload subnet.
 4. Create a private allocation in the gateway subnet.
 5. Create a public allocation in the gateway subnet.
-6. Create the gateway VM with the private and public allocations attached to `eth0`.
-7. Configure IPv4 forwarding and the `iptables` MASQUERADE rule on the gateway VM through cloud-init.
+6. Create the gateway VM with both allocations on its network interface and a direct route to the internet.
+7. Configure IPv4 forwarding and the `NEBIUS_NAT_GATEWAY` chains through cloud-init.
 8. Create a custom route table in the same network.
 9. Create a default route in that route table that points to the gateway private allocation.
 10. Associate the custom route table only with the workload subnet.
@@ -94,7 +99,7 @@ terraform output
 
 Then:
 
-1. SSH to the gateway VM.
+1. SSH to the gateway VM and run `sudo /usr/local/lib/nebius-nat-gateway/verify.sh`. A zero exit status confirms the forwarding settings and firewall rules.
 2. SSH from the gateway VM to the private workload VM.
 3. On the workload VM, run:
 
@@ -110,13 +115,13 @@ If `deploy_test_vm = false`, Terraform still creates the gateway, route table, a
 
 ## Tests
 
-The offline tests use a mocked provider and create no cloud resources:
+The offline tests use a mocked provider and create no cloud resources. Use Terraform 1.11.4 as in CI or newer:
 
 ```bash
 terraform test -filter=tests/network_validation.tftest.hcl
 ```
 
-They check the project ownership guard and both values of `deploy_test_vm`.
+They check project ownership, both values of `deploy_test_vm`, separate egress paths and rejection of empty workload CIDRs.
 
 The separate live smoke test creates real VMs, disks and networking resources,
 incurs charges, and attempts to destroy those resources when it finishes.

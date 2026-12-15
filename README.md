@@ -62,7 +62,7 @@ Deploys a Bastion instance that serves as a secure jump host for your infrastruc
 
 [Custom NAT gateway](./custom-nat-gateway/README.md)
 
-Deploys a dedicated gateway VM, custom route table, and private workload subnet so selected subnets can route internet egress through a Nebius-hosted NAT gateway instead of the default egress gateway.
+Routes a private workload subnet through a single NAT VM in an existing VPC. The gateway subnet has its own direct-egress route table.
 
 ### Integration
 

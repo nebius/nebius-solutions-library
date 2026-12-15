@@ -13,12 +13,26 @@ resource "terraform_data" "network_validation" {
   }
 }
 
-resource "nebius_vpc_v1_subnet" "gateway_subnet" {
+resource "nebius_vpc_v1_route_table" "gateway_egress" {
   parent_id  = var.parent_id
   network_id = var.vpc_network_id
-  name       = "${var.name_prefix}-gateway-subnet"
+  name       = "${var.name_prefix}-direct-egress"
 
   depends_on = [terraform_data.network_validation]
+}
+
+resource "nebius_vpc_v1_route" "gateway_egress" {
+  parent_id   = nebius_vpc_v1_route_table.gateway_egress.id
+  name        = "${var.name_prefix}-direct-egress"
+  destination = { cidr = "0.0.0.0/0" }
+  next_hop    = { default_egress_gateway = true }
+}
+
+resource "nebius_vpc_v1_subnet" "gateway_subnet" {
+  parent_id      = var.parent_id
+  network_id     = var.vpc_network_id
+  name           = "${var.name_prefix}-gateway-subnet"
+  route_table_id = nebius_vpc_v1_route_table.gateway_egress.id
 }
 
 resource "nebius_vpc_v1_route_table" "nat_gateway_table" {
@@ -108,10 +122,20 @@ resource "nebius_compute_v1_instance" "gateway_vm" {
     preset   = var.gateway_preset
   }
 
-  cloud_init_user_data = templatefile("../modules/cloud-init/nat-gateway-cloud-init.tftpl", {
+  cloud_init_user_data = templatefile("${path.module}/../modules/cloud-init/nat-gateway-cloud-init.tftpl", {
     ssh_user_name  = var.ssh_user_name
     ssh_public_key = local.ssh_public_key
+    nat_files      = local.nat_files
   })
+
+  lifecycle {
+    precondition {
+      condition     = length(local.workload_cidrs) > 0 && alltrue([for cidr in local.workload_cidrs : can(cidrnetmask(cidr))])
+      error_message = "The workload subnet must expose valid IPv4 source CIDRs for NAT."
+    }
+  }
+
+  depends_on = [nebius_vpc_v1_route.gateway_egress]
 }
 
 resource "nebius_vpc_v1_route" "default_to_gateway" {
