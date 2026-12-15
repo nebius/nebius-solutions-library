@@ -21,9 +21,16 @@ runs `all_reduce` + `alltoall` over both NVLink (single-node) and InfiniBand
 
 1. **Node capacity** — allocatable CPU / memory / GPU → worker resource sizing
    (`allocatable − RESERVE_*`).
-2. **IB devices** — a throwaway pod runs `ibv_devinfo`; only ports that are
-   `link_layer: InfiniBand` **and** `state: PORT_ACTIVE` are kept, giving the real
-   `NCCL_IB_HCA` list (e.g. B300 → `mlx5_4…11`, H200 → `mlx5_0…7`).
+2. **IB devices** — a throwaway pod runs `ibv_devinfo`; ports that are
+   `link_layer: InfiniBand` **and** `state: PORT_ACTIVE` are kept, then narrowed to the
+   training fabric by **majority partition key (pkey)**. A cluster can expose extra
+   active IB ports on a *separate* network (mgmt/storage) — e.g. B300 has `mlx5_0–3` on
+   one pkey and the `mlx5_4–11` training fabric on another — and the fabric is taken to
+   be whichever pkey the majority of active ports share (no hardcoded pkey, port range,
+   or name pattern). **Both** `NCCL_IB_HCA` and `UCX_NET_DEVICES` derive from that
+   filtered list, so UCX can no longer land on an off-fabric port (the B300 bug). A near-
+   even split with no majority fails loudly rather than guessing; an all-one-pkey cluster
+   (e.g. H200 → `mlx5_0…7`) keeps every port, so single-fabric nodes are unchanged.
 3. **CPU topology** — `nproc` + NUMA node count + GPU count are used to compute the
    process binding: `pe = CPUs / GPUs`, `procs_per_numa = GPUs / NUMA`, rendered as
    `--map-by ppr:${procs_per_numa}:numa:pe=${pe} -bind-to hwthread`. Falls back to
@@ -53,7 +60,7 @@ it fails to start.
 ```bash
 # 1. Install the MPI Operator if it isn't present (the runner tells you if not):
 kubectl apply --server-side -k \
-  "github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.6.0"
+  "github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.8.2"
 
 # 2. Find the node group ID with:
 kubectl get nodes -o custom-columns=\
@@ -65,6 +72,11 @@ NODE_GROUP_ID=mk8snodegroup-xxxxxxxxxxxxxxxxxx \
   ./nccl_runner_unified.sh
 #    -> results/nccl-<timestamp>/<test>-<hosts>.log  (raw NCCL output)
 #    -> results/nccl-<timestamp>/report.md           (auto-generated summary)
+
+#    GPUs split across multiple nodegroups? Pass them all (space- or comma-separated);
+#    the sweep then spans both groups (same cluster + same IB fabric assumed):
+NODE_GROUP_ID="mk8snodegroup-aaaa mk8snodegroup-bbbb" NCCL_HOSTS="1 2 4 8 16 32 50" \
+  ./nccl_runner_unified.sh
 ```
 
 Regenerate a report from existing logs at any time:
@@ -109,7 +121,7 @@ Top-of-script vars (several are also environment-overridable, so you don't edit 
 |---|---|---|
 | `NAMESPACE` | `nccl-tests` | Namespace to run in |
 | `IMAGE` | Nebius `nccl-tests` image (multi-arch) | Must be pullable on the cluster — env-overridable |
-| `NODE_GROUP_ID` | (placeholder) | **Set per cluster** — env-overridable |
+| `NODE_GROUP_ID` | (placeholder) | **Set per cluster** — env-overridable. Accepts **one or more** node-group IDs, space- or comma-separated (e.g. `NODE_GROUP_ID="grpA grpB"`), so a single NCCL test can span GPUs split across multiple nodegroups (e.g. a 400-GPU cluster of 2 nodegroups × 25 nodes). All given groups must be in the **same cluster and on the same InfiniBand fabric**, and are assumed to share the same GPU/CPU/IB layout (worker sizing + IB discovery use one representative node). A single ID behaves exactly as before. |
 | `NCCL_TRANSPORT` | `auto` | DRA/GB300 only: `auto` (MNNVL/NVLink) or `ib` (InfiniBand) |
 | `RESERVE_CPU_CORES` / `RESERVE_MEM_GI` | `4` / `50` | Headroom left for kubelet/daemonsets |
 | `MAX_LAUNCH_ATTEMPTS` | `6` | Retry budget for the transient launcher glitch |

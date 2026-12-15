@@ -100,30 +100,63 @@ if [ -z "$NODE_GROUP_ID" ] || [[ "$NODE_GROUP_ID" == "<"* ]]; then
   echo "ERROR: set NODE_GROUP_ID in the environment or at the top of this script."
   echo "Find it with:"
   echo "  kubectl get nodes -o custom-columns='NAME:.metadata.name,GROUP:.metadata.labels.nebius\\.com/node-group-id'"
+  echo "One group, or several space-/comma-separated: NODE_GROUP_ID=\"grpA grpB\""
   exit 1
 fi
 
-echo "=== Detecting node capacity for node group $NODE_GROUP_ID ==="
+# NODE_GROUP_ID accepts ONE or MORE node-group IDs (space- or comma-separated) so a
+# single NCCL test can span GPUs split across multiple nodegroups (e.g. a 400-GPU
+# cluster of 2 nodegroups x 25 nodes). A single ID behaves exactly as before. Derive:
+#   NODE_GROUP_IDS[]   - the parsed list (validated per-group below)
+#   NODE_GROUP_VALUES  - a quoted YAML flow-list ("a", "b") for the affinity `In` values,
+#                        used by both the IB-discovery pod heredoc and the MPIJob templates.
+NODE_GROUP_IDS=()
+for _ng in ${NODE_GROUP_ID//,/ }; do [ -n "$_ng" ] && NODE_GROUP_IDS+=("$_ng"); done
+NODE_GROUP_VALUES=""
+for _ng in "${NODE_GROUP_IDS[@]}"; do
+  NODE_GROUP_VALUES="${NODE_GROUP_VALUES}${NODE_GROUP_VALUES:+, }\"${_ng}\""
+done
+export NODE_GROUP_VALUES
+
+echo "=== Detecting node capacity for node group(s): ${NODE_GROUP_IDS[*]} ==="
 # Count only nodes that can actually take work: Ready AND schedulable. A Cordoned
 # or NotReady node still carries the node-group label, so counting it would size a
 # host sweep the cluster can't place — the launcher never appears and watch_job
 # then burns the full timeout waiting for it.
+# Validate EACH given group individually and UNION the results, so a mistyped or
+# empty group fails loudly (naming the bad ID) instead of silently proceeding with
+# fewer hosts. The host-count cap below then uses the combined total across all groups.
 NODE_NAMES=()
-while read -r name ready unsched; do
-  [ -n "$name" ] || continue
-  [ "$ready" = "True" ] || continue
-  [ "$unsched" = "true" ] && continue
-  NODE_NAMES+=("$name")
-done < <(kubectl get nodes -l "nebius.com/node-group-id=$NODE_GROUP_ID" \
-  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{" "}{.spec.unschedulable}{"\n"}{end}')
+for _ng in "${NODE_GROUP_IDS[@]}"; do
+  _grp_names=()
+  while read -r name ready unsched; do
+    [ -n "$name" ] || continue
+    [ "$ready" = "True" ] || continue
+    [ "$unsched" = "true" ] && continue
+    _grp_names+=("$name")
+  done < <(kubectl get nodes -l "nebius.com/node-group-id=$_ng" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{" "}{.spec.unschedulable}{"\n"}{end}')
+  if [ "${#_grp_names[@]}" -eq 0 ]; then
+    echo "ERROR: node group '$_ng' has no Ready, schedulable nodes."
+    echo "(The group may not exist, or all its nodes are Cordoned/NotReady —"
+    echo " check: kubectl get nodes -l nebius.com/node-group-id=$_ng)"
+    exit 1
+  fi
+  NODE_NAMES+=("${_grp_names[@]}")
+done
 
-NODE_NAME="${NODE_NAMES[0]:-}"
-if [ -z "$NODE_NAME" ]; then
-  echo "ERROR: no Ready, schedulable nodes found for node-group-id=$NODE_GROUP_ID"
-  echo "(Nodes may be Cordoned or NotReady — check: kubectl get nodes -l nebius.com/node-group-id=$NODE_GROUP_ID)"
-  exit 1
-fi
+NODE_NAME="${NODE_NAMES[0]}"
 NODE_COUNT=${#NODE_NAMES[@]}
+
+# Worker sizing and IB discovery below use ONE representative node (NODE_NAME) and
+# assume every given group shares the same GPU/CPU/IB layout and sits on the same
+# cluster / InfiniBand fabric. Mixed-hardware or cross-fabric groups are NOT supported;
+# make that assumption explicit when more than one group is in play.
+if [ "${#NODE_GROUP_IDS[@]}" -gt 1 ]; then
+  echo "NOTE: ${#NODE_GROUP_IDS[@]} node groups (${NODE_GROUP_IDS[*]}) — ${NODE_COUNT} schedulable nodes total."
+  echo "      Worker sizing + IB discovery use one representative node (${NODE_NAME}) and ASSUME"
+  echo "      all groups share the same GPU/CPU/IB layout and the same InfiniBand fabric."
+fi
 
 # Drop any requested host counts that exceed the nodes actually in this group,
 # so the tool "just runs" on a 2-node cluster without hanging on unschedulable
@@ -202,7 +235,7 @@ echo "Node '$NODE_NAME' allocatable: ${ALLOC_CPU_CORES} CPU cores, ${ALLOC_MEM_G
 echo "Worker sizing: request=${WORKER_CPU} CPU / limit=${WORKER_CPU_LIMIT} CPU, memory=${WORKER_MEMORY}"
 echo ""
 
-echo "=== Discovering IB devices on node group $NODE_GROUP_ID ==="
+echo "=== Discovering IB devices on node group(s): ${NODE_GROUP_IDS[*]} ==="
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # Spin up a single throwaway pod on the target node group to inspect real IB hardware.
@@ -227,8 +260,7 @@ spec:
           - matchExpressions:
               - key: nebius.com/node-group-id
                 operator: In
-                values:
-                  - $NODE_GROUP_ID
+                values: [$NODE_GROUP_VALUES]
   containers:
     - name: ib-discovery
       image: $IMAGE
@@ -253,7 +285,14 @@ if [ -z "$ALL_DEVICES" ]; then
   exit 1
 fi
 
-ACTIVE_DEVICES=""
+# Keep only ports that are (a) InfiniBand + ACTIVE and (b) on the actual training
+# fabric. "InfiniBand + ACTIVE" alone only proves a port is UP — a cluster can have
+# extra active IB ports on a separate mgmt/storage network (observed on B300: 4 ports
+# on one partition + 8 on another). So for each active port we also record its port-1
+# default partition key (pkey) HERE, while the discovery pod is still up; the fabric is
+# then selected below as the pkey the MAJORITY of active ports share. Nothing about the
+# pkey value, port names, or port counts is hardcoded — it generalises to any layout.
+ACTIVE_DEV_ARR=(); ACTIVE_PKEY_ARR=()
 for dev in $ALL_DEVICES; do
   INFO=$(kubectl exec -n "$NAMESPACE" ib-discovery -- ibv_devinfo -d "$dev" 2>/dev/null)
   # ibv_devinfo prints "link_layer: InfiniBand" and "state: PORT_ACTIVE (4)".
@@ -261,9 +300,13 @@ for dev in $ALL_DEVICES; do
   LINK_LAYER=$(echo "$INFO" | awk '$1=="link_layer:"{print $2; exit}')
   STATE=$(echo "$INFO" | awk '$1=="state:"{sub(/^PORT_/,"",$2); print $2; exit}')
   if [ "$LINK_LAYER" == "InfiniBand" ] && [ "$STATE" == "ACTIVE" ]; then
-    ACTIVE_DEVICES="${ACTIVE_DEVICES}${ACTIVE_DEVICES:+,}${dev}"
+    # Port-1 default partition key from sysfs; empty string if unreadable.
+    PKEY=$(kubectl exec -n "$NAMESPACE" ib-discovery -- cat "/sys/class/infiniband/$dev/ports/1/pkeys/0" 2>/dev/null | tr -d '[:space:]')
+    ACTIVE_DEV_ARR+=("$dev")
+    ACTIVE_PKEY_ARR+=("$PKEY")
   fi
 done
+ACTIVE_DEVICES=$(IFS=,; echo "${ACTIVE_DEV_ARR[*]:-}")
 
 # While the discovery pod is still up, grab CPU topology from the SAME node so
 # process binding can be computed instead of hardcoded. The old template used
@@ -281,11 +324,63 @@ if [ -z "$ACTIVE_DEVICES" ]; then
   exit 1
 fi
 
-NCCL_IB_HCA="$ACTIVE_DEVICES"
-FIRST_DEVICE=$(echo "$ACTIVE_DEVICES" | cut -d',' -f1)
+# --- Select the training fabric by MAJORITY partition key ---
+# Group active ports by pkey and keep the majority group: the real training fabric
+# always has more ports than any single stray mgmt/storage network. Both NCCL_IB_HCA
+# and UCX_NET_DEVICE then derive from the SAME filtered list (UCX = its first entry),
+# so UCX can no longer land on an off-fabric port like mlx5_0.
+#   - all ports share one pkey (normal case, e.g. H200) -> keep all, no change.
+#   - clear majority (even with 3+ distinct pkeys)       -> keep the majority group.
+#   - tie for the top (no clear majority)                -> fail loudly, don't guess.
+#   - no pkey readable at all                            -> keep all active + warn.
+FABRIC_DEVICES=""
+READABLE_PKEYS=0
+for _pk in "${ACTIVE_PKEY_ARR[@]}"; do [ -n "$_pk" ] && READABLE_PKEYS=$((READABLE_PKEYS+1)); done
+
+if [ "$READABLE_PKEYS" -eq 0 ]; then
+  echo "WARNING: could not read a partition key for any active IB port"
+  echo "         (/sys/class/infiniband/<dev>/ports/1/pkeys/0 unreadable) — keeping ALL"
+  echo "         active ports without a fabric check. Verify the fabric manually."
+  FABRIC_DEVICES="$ACTIVE_DEVICES"
+else
+  # count ports per distinct non-empty pkey, highest count first
+  PKEY_COUNTS=$(for _pk in "${ACTIVE_PKEY_ARR[@]}"; do [ -n "$_pk" ] && echo "$_pk"; done | sort | uniq -c | sort -rn)
+  echo "Active IB port partition-key breakdown (count pkey):"
+  echo "$PKEY_COUNTS" | sed 's/^/    /'
+  TOP_COUNT=$(echo "$PKEY_COUNTS" | awk 'NR==1{print $1}')
+  TOP_PKEY=$(echo "$PKEY_COUNTS" | awk 'NR==1{print $2}')
+  SECOND_COUNT=$(echo "$PKEY_COUNTS" | awk 'NR==2{print $1}')
+  if [ -n "$SECOND_COUNT" ] && [ "$TOP_COUNT" -eq "$SECOND_COUNT" ]; then
+    echo "ERROR: cannot pick the training fabric — the top partition keys are TIED (${TOP_COUNT} ports each)."
+    echo "No single majority fabric; refusing to guess on this run. Breakdown above."
+    echo "Resolve by setting NCCL_IB_HCA + UCX_NET_DEVICES explicitly for the intended"
+    echo "fabric, or check the cluster's InfiniBand partition layout."
+    exit 1
+  fi
+  # keep active ports whose pkey == the majority (discovery order preserved);
+  # drop off-fabric and pkey-unreadable ports, naming what was dropped.
+  DROPPED=""
+  for _i in "${!ACTIVE_DEV_ARR[@]}"; do
+    if [ "${ACTIVE_PKEY_ARR[$_i]}" = "$TOP_PKEY" ]; then
+      FABRIC_DEVICES="${FABRIC_DEVICES}${FABRIC_DEVICES:+,}${ACTIVE_DEV_ARR[$_i]}"
+    else
+      DROPPED="${DROPPED}${DROPPED:+ }${ACTIVE_DEV_ARR[$_i]}(pkey=${ACTIVE_PKEY_ARR[$_i]:-unreadable})"
+    fi
+  done
+  echo "Training-fabric partition key: ${TOP_PKEY} (shared by the majority of active ports)"
+  [ -n "$DROPPED" ] && echo "Excluded off-fabric / pkey-unreadable ports: ${DROPPED}"
+fi
+
+if [ -z "$FABRIC_DEVICES" ]; then
+  echo "ERROR: no training-fabric IB devices selected (active were: $ACTIVE_DEVICES)."
+  exit 1
+fi
+
+NCCL_IB_HCA="$FABRIC_DEVICES"
+FIRST_DEVICE=$(echo "$FABRIC_DEVICES" | cut -d',' -f1)
 UCX_NET_DEVICE="${FIRST_DEVICE}:1"
 
-echo "Discovered active IB devices: $NCCL_IB_HCA"
+echo "Selected training-fabric IB devices: $NCCL_IB_HCA"
 echo "Using UCX_NET_DEVICES: $UCX_NET_DEVICE"
 echo ""
 
@@ -320,7 +415,7 @@ MPIJOB_API_VERSION=$(kubectl get crd mpijobs.kubeflow.org -o jsonpath='{.spec.ve
 if [ -z "$MPIJOB_API_VERSION" ]; then
   echo "ERROR: mpijobs.kubeflow.org CRD not found on this cluster."
   echo "Install the MPI Operator first, e.g.:"
-  echo "  kubectl apply --server-side -k \"github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.6.0\""
+  echo "  kubectl apply --server-side -k \"github.com/kubeflow/mpi-operator/manifests/overlays/standalone?ref=v0.8.2\""
   exit 1
 fi
 echo "Detected MPIJob API version: $MPIJOB_API_VERSION"
@@ -409,6 +504,7 @@ for HOST_NUM in "${HOSTS[@]}"; do
     UCX_NET_DEVICE="$UCX_NET_DEVICE" \
     NCCL_IB_HCA="$NCCL_IB_HCA" \
     NODE_GROUP_ID="$NODE_GROUP_ID" \
+    NODE_GROUP_VALUES="$NODE_GROUP_VALUES" \
     WORKER_REPLICAS="$HOST_NUM" \
     WORKER_CPU="$WORKER_CPU" \
     WORKER_CPU_LIMIT="$WORKER_CPU_LIMIT" \
