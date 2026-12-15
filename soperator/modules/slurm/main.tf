@@ -164,6 +164,7 @@ resource "helm_release" "soperator_fluxcd_cm" {
       }
 
       use_preinstalled_gpu_drivers = var.use_preinstalled_gpu_drivers
+      ubuntu_version               = var.ubuntu_version
       cuda_version                 = var.cuda_version
 
       slurm_health_check_config = var.slurm_health_check_config

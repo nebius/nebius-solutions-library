@@ -677,25 +677,26 @@ variable "node_group_version" {
 }
 
 
-variable "platform_cuda_versions" {
-  description = "Per-platform CUDA versions consumed by Slurm/operator (e.g., 13.0.3). Keys are platform IDs (e.g., gpu-h100-sxm)."
-  type        = map(string)
-  default = {
-    cpu-e1         = "13.0.3"
-    cpu-e2         = "13.0.3"
-    cpu-d3         = "13.0.3"
-    cpu-g1         = "13.0.3"
-    gpu-l40s-a     = "13.0.3"
-    gpu-l40s-d     = "13.0.3"
-    gpu-h100-sxm   = "13.0.3"
-    gpu-h200-sxm   = "13.0.3"
-    gpu-b200-sxm   = "13.0.3"
-    gpu-b200-sxm-a = "13.0.3"
-    gpu-b300-sxm   = "13.0.3"
-    gpu-rtx6000    = "13.0.3"
-    gpu-rtx6000-a  = "13.0.3"
-    gpu-gb300      = "13.0.3"
+variable "ubuntu_version" {
+  description = "Ubuntu release for Soperator images. Ubuntu 26.04 requires a CPU-only cluster."
+  type        = string
+  default     = "24.04"
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for platform in local.cluster_platforms :
+      contains(try(module.resources.ubuntu_versions_by_region_platform[var.region][platform], []), var.ubuntu_version)
+    ])
+    error_message = "Ubuntu ${var.ubuntu_version} must be supported by every cluster platform in ${var.region}. Configured platforms: ${join(", ", sort(local.cluster_platforms))}."
   }
+}
+
+variable "platform_cuda_versions" {
+  description = "Optional CUDA overrides keyed by worker platform. Omitted platforms use the recipe's pinned CUDA default for their Ubuntu release and platform. GPU workers select the shared jail when present."
+  type        = map(string)
+  default     = {}
+  nullable    = false
 }
 
 variable "platform_driver_presets" {

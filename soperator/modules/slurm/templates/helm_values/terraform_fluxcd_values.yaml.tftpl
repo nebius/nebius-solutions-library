@@ -281,7 +281,12 @@ resources:
           values:
             clusterName: ${name}
             podNamePrefix: disabled
-            cudaVersion: ${slurm_cluster.cuda_version}
+            %{~ if slurm_cluster.ubuntu_version != null ~}
+            ubuntuVersion: ${jsonencode(slurm_cluster.ubuntu_version)}
+            %{~ endif ~}
+            %{~ if slurm_cluster.cuda_version != null ~}
+            cudaVersion: ${jsonencode(slurm_cluster.cuda_version)}
+            %{~ endif ~}
             maintenance: ${slurm_cluster.maintenance}
             %{~ if pam_slurm_adopt.enabled ~}
             pamSlurmAdopt:
@@ -927,7 +932,12 @@ resources:
                         value: "${nccl_inspector_profiling.dump_dir}"
                 %{~ endif ~}
               ${soperator_active_checks_override_block}
-            cudaVersion: ${slurm_cluster.cuda_version}
+            %{~ if slurm_cluster.ubuntu_version != null ~}
+            ubuntuVersion: ${jsonencode(slurm_cluster.ubuntu_version)}
+            %{~ endif ~}
+            %{~ if slurm_cluster.cuda_version != null ~}
+            cudaVersion: ${jsonencode(slurm_cluster.cuda_version)}
+            %{~ endif ~}
 
         soperator:
           enabled: true

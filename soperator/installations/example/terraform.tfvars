@@ -21,6 +21,9 @@ iam_merge_request_url = ""
 # Don't change the default value without a reason.
 slurm_operator_version = "5.1.0"
 
+# Soperator images default to Ubuntu 24.04. Uncomment to use Ubuntu 26.04 on a CPU-only cluster with an empty jail.
+# ubuntu_version = "26.04"
+
 # Whether the Soperator version is stable or not.
 # Used for selecting the container registry for pulling Helm charts and container images.
 slurm_operator_stable = true
@@ -514,9 +517,10 @@ slurm_topology_block_size = 18
 # Whether Mk8s nodes should be created with preinstalled GPU drivers (a.k.a. "driverfull" mode).
 use_preinstalled_gpu_drivers = true
 
-# Per-platform CUDA version overrides. Example: { gpu-h100-sxm = "12.8.5", gpu-b300-sxm = "13.0.3" }
+# Set only platforms that need a CUDA override. Omitted platforms use their pinned default for the selected Ubuntu release.
+# All GPU worker platforms in one cluster must resolve to the same CUDA version for the shared jail.
 #---
-#platform_cuda_versions = {}
+# platform_cuda_versions = { gpu-h100-sxm = "13.0.3" }
 
 # Per-platform GPU driver preset overrides. Example: { gpu-h100-sxm = "cuda12.8", gpu-b300-sxm = "cuda13.0" }
 #---

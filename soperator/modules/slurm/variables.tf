@@ -1179,8 +1179,14 @@ variable "slurm_nodesets_partitions" {
 
 # endregion Nodesets
 
+variable "ubuntu_version" {
+  description = "Ubuntu release for Soperator images. Omit to use the chart default."
+  type        = string
+  default     = null
+}
+
 variable "cuda_version" {
   description = "CUDA version used for populate-jail image selection and active checks."
   type        = string
-  default     = "13.0.3"
+  default     = null
 }
