@@ -517,9 +517,10 @@ slurm_topology_block_size = 18
 # Whether Mk8s nodes should be created with preinstalled GPU drivers (a.k.a. "driverfull" mode).
 use_preinstalled_gpu_drivers = true
 
-# Per-platform CUDA version overrides. Example: { gpu-h100-sxm = "12.8.5", gpu-b300-sxm = "13.0.3" }
+# Set only platforms that need a CUDA override. Omitted platforms use their pinned default for the selected Ubuntu release.
+# All GPU worker platforms in one cluster must resolve to the same CUDA version for the shared jail.
 #---
-#platform_cuda_versions = {}
+# platform_cuda_versions = { gpu-h100-sxm = "13.0.3" }
 
 # Per-platform GPU driver preset overrides. Example: { gpu-h100-sxm = "cuda12.8", gpu-b300-sxm = "cuda13.0" }
 #---

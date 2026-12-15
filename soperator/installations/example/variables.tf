@@ -693,9 +693,10 @@ variable "ubuntu_version" {
 }
 
 variable "platform_cuda_versions" {
-  description = "Per-platform CUDA versions consumed by Slurm/operator (e.g., 13.0.3). Keys are platform IDs (e.g., gpu-h100-sxm)."
+  description = "Optional CUDA overrides keyed by worker platform. Omitted platforms use the recipe's pinned CUDA default for their Ubuntu release and platform. GPU workers select the shared jail when present."
   type        = map(string)
-  default     = null
+  default     = {}
+  nullable    = false
 }
 
 variable "platform_driver_presets" {

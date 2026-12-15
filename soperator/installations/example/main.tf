@@ -576,6 +576,7 @@ module "o11y" {
 
 module "slurm" {
   depends_on = [
+    terraform_data.check_driver_presets,
     module.k8s,
     module.o11y,
     module.fluxcd,

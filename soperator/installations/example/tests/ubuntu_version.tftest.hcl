@@ -1,4 +1,9 @@
-mock_provider "nebius" {}
+mock_provider "nebius" {
+  mock_resource "nebius_compute_v1_gpu_cluster" {
+    override_during = plan
+    defaults        = { id = "computegpucluster-test" }
+  }
+}
 mock_provider "flux" {}
 mock_provider "units" {}
 mock_provider "string-functions" {}
@@ -27,6 +32,15 @@ variables {
     resource              = { platform = "gpu-b300-sxm", preset = "8gpu-192vcpu-2768gb" }
     node_local_image_disk = { enabled = false }
   }
+  mixed_gpu_workers = [
+    for platform in ["gpu-h100-sxm", "gpu-h200-sxm"] : {
+      name                  = platform
+      size                  = 1
+      resource              = { platform = platform, preset = "8gpu-128vcpu-1600gb" }
+      gpu_cluster           = { infiniband_fabric = "fabric-test" }
+      node_local_image_disk = { enabled = false }
+    }
+  ]
 }
 
 run "default_ubuntu_on_gpu" {
@@ -49,8 +63,9 @@ run "cpu_accepts_resolute" {
     ubuntu_version        = "26.04"
     slurm_nodeset_workers = [var.cpu_worker]
   }
-  plan_options {
-    target = [module.slurm.helm_release.soperator_fluxcd_cm]
+  assert {
+    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.5.0"
+    error_message = "CPU workers on Ubuntu 26.04 must render the pinned CUDA version."
   }
   assert {
     condition = alltrue([
@@ -83,4 +98,68 @@ run "cpu_first_mixed_workers_use_gpu_cuda_override" {
     condition     = try(yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion, null) == "13.0.3"
     error_message = "The NodeSets chart must receive the GPU platform's CUDA override when the first worker group is CPU-only."
   }
+}
+
+run "unlisted_gpu_uses_pinned_default" {
+  command = plan
+  variables {
+    slurm_nodeset_workers  = [var.gpu_worker]
+    platform_cuda_versions = { gpu-h100-sxm = "13.5.0" }
+  }
+  assert {
+    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.0.3"
+    error_message = "An override for an absent platform must preserve the configured worker platform's pin."
+  }
+}
+
+run "partial_override_matches_platform_default" {
+  command = plan
+  variables {
+    region                 = "eu-north1"
+    slurm_nodeset_workers  = var.mixed_gpu_workers
+    platform_cuda_versions = { gpu-h100-sxm = "13.0.3" }
+  }
+  assert {
+    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.0.3"
+    error_message = "The shared jail must use the version common to both GPU platforms."
+  }
+}
+
+run "unsupported_cuda_override_is_rejected" {
+  command = plan
+  variables {
+    slurm_nodeset_workers  = [var.gpu_worker]
+    platform_cuda_versions = { gpu-b300-sxm = "13.5.0" }
+  }
+  expect_failures = [terraform_data.check_driver_presets]
+}
+
+run "allowed_override_conflicts_with_other_platform_pin" {
+  command = plan
+  variables {
+    region                 = "eu-north1"
+    slurm_nodeset_workers  = var.mixed_gpu_workers
+    platform_cuda_versions = { gpu-h100-sxm = "13.5.0" }
+  }
+
+  # Model a release with two valid H100 variants. Only the shared-jail check should reject this mix.
+  override_module {
+    target          = module.resources
+    override_during = plan
+    outputs = {
+      cuda_versions_by_ubuntu_platform = {
+        "24.04" = {
+          gpu-h100-sxm = { default = "13.0.3", allowed = ["13.0.3", "13.5.0"] }
+          gpu-h200-sxm = { default = "13.0.3", allowed = ["13.0.3"] }
+        }
+      }
+      ubuntu_versions_by_region_platform = {
+        eu-north1 = { cpu-d3 = ["24.04"], gpu-h100-sxm = ["24.04"], gpu-h200-sxm = ["24.04"] }
+      }
+    }
+  }
+  plan_options {
+    target = [terraform_data.check_driver_presets]
+  }
+  expect_failures = [terraform_data.check_driver_presets]
 }
