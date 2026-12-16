@@ -58,14 +58,13 @@ resource "kubernetes_secret_v1" "agent" {
 }
 
 resource "helm_release" "agent" {
-  name             = var.release_name
-  repository       = "oci://cr.eu-north1.nebius.cloud/marketplace/chart"
-  chart            = "nebius-tunnel-agent"
-  version          = var.chart_version
-  namespace        = var.namespace
-  create_namespace = true
-  atomic           = true
-  wait             = true
+  name       = var.release_name
+  repository = "oci://cr.eu-north1.nebius.cloud/marketplace/chart"
+  chart      = "nebius-tunnel-agent"
+  version    = var.chart_version
+  namespace  = var.namespace
+  atomic     = true
+  wait       = true
 
   values = [
     yamlencode({
