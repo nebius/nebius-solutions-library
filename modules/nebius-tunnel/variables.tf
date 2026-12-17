@@ -47,6 +47,11 @@ variable "services" {
   nullable    = false
 
   validation {
+    condition     = alltrue([for service in var.services : can(regex("^[a-z0-9]{1,20}$", service.name))])
+    error_message = "Each tunnel service name must contain 1 to 20 lowercase letters or digits."
+  }
+
+  validation {
     condition = length(var.services) > 0 && length(distinct([
       for service in var.services : service.name
     ])) == length(var.services)

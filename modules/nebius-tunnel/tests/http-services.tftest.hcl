@@ -69,3 +69,54 @@ run "reject_duplicate_endpoint_names" {
 
   expect_failures = [var.services]
 }
+
+run "reject_empty_service_name" {
+  command = plan
+
+  variables {
+    services = { docs = { name = "", target = "docs:80" } }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "reject_uppercase_service_name" {
+  command = plan
+
+  variables {
+    services = { docs = { name = "Docs", target = "docs:80" } }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "reject_hyphen_service_name" {
+  command = plan
+
+  variables {
+    services = { docs = { name = "team-docs", target = "docs:80" } }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "reject_too_long_service_name" {
+  command = plan
+
+  variables {
+    services = { docs = { name = "aaaaaaaaaaaaaaaaaaaaa", target = "docs:80" } }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "accept_service_name_boundaries" {
+  command = plan
+
+  variables {
+    services = {
+      short = { name = "1", target = "first:80" }
+      long  = { name = "abcdefghijklmnopqr12", target = "second:80" }
+    }
+  }
+}
