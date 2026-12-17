@@ -60,6 +60,10 @@ Enhance security with a Wireguard VPN instance by minimizing the use of public I
 
 Deploys a Bastion instance that serves as a secure jump host for your infrastructure. It improves the security by minimizing the use of Public IPs and limiting access to the rest of the environment. 
 
+[Custom NAT gateway](./custom-nat-gateway/README.md)
+
+Routes a private workload subnet through a single NAT VM in an existing VPC. The gateway subnet has its own direct-egress route table.
+
 ### Integration
 
 [SecretStash on Managed Kubernetes](./modules/external-secret-mysterybox/README.md#architecture)
