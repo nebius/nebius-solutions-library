@@ -585,8 +585,10 @@ kubectl get pods -A
 ## Observability
 
 The default observability stack uses the Nebius Observability Agent and Grafana
-solution by Nebius. To opt in to [Nebius Tunnels (preview)](https://docs.nebius.com/tunnels)
-and publish a public HTTPS login URL per enabled Grafana, set `grafana_tunnel = { enabled = true }` in your `.tfvars` and apply. Retrieve the URLs with
+solution by Nebius. [Nebius Tunnels](https://docs.nebius.com/tunnels) is in preview.
+The Grafana tunnel is off by default, so enabling Grafana alone keeps its login page private.
+To publish a public HTTPS login URL for each Grafana you enable, set
+`grafana_tunnel = { enabled = true }` in your `.tfvars` and apply. Retrieve the URLs with
 
 ```bash
 terraform output -json grafana_tunnel_urls
