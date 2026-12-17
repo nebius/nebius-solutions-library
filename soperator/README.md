@@ -342,9 +342,9 @@ terraform apply
 
 This will take ~40 min for a small GPU cluster (2 nodes with 8 GPUs each).
 
-#### Upgrading to the 5.1 umbrella chart
+#### Upgrading to the 6.0 umbrella chart
 
-This recipe requires Soperator 5.1.0 or later, including CI builds of those versions.
+This recipe requires Soperator 6.0.0 or later, including CI builds of those versions.
 Terraform checks the chart version during planning.
 
 Pro writes native child-chart settings under each component's `values` in
