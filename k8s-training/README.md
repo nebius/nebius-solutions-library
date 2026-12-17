@@ -597,7 +597,7 @@ Grafana bundled with Prometheus. If both implementations are enabled, both URLs
 use the same tunnel and agent. Both Grafana services use `ClusterIP`.
 Other recipes can publish their own HTTP services with the [Nebius Tunnel module](../modules/nebius-tunnel).
 
-**Private Kubernetes API.** If your cluster has only a private Kubernetes API (`mk8s_cluster_public_endpoint = false`), leave the tunnel disabled. As provided in this library, `k8s-training` configures Helm, Kubernetes, and kubectl to use the public Kubernetes API address. Enabling the tunnel on a private-only cluster with those settings can fail while creating the Secret or installing the Helm agent.
+**Private Kubernetes API.** With `mk8s_cluster_public_endpoint = false`, keep the tunnel setting omitted or disabled when using the stock recipe. The recipe configures its Helm, Kubernetes, and kubectl providers with the public API endpoint. Enabling the tunnel on a private-only cluster with those settings can fail while creating the Secret or installing the Helm agent.
 
 For private Grafana access, use a kubeconfig for the private API from a machine that can reach it and follow the [port-forwarding instructions](#access-grafana-with-port-forwarding). To deploy the tunnel on a private-only cluster in your own recipe, run Terraform from a network with access to the private API and configure the Kubernetes and Helm providers passed to the module to use `status.control_plane.endpoints.private_endpoint` and the cluster CA and credentials. Other in-cluster components using kubectl need the same endpoint. The tunnel provides browser access to Grafana after installation.
 
