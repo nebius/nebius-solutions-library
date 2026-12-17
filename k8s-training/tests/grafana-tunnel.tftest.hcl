@@ -159,3 +159,61 @@ run "no_grafana_enabled" {
     error_message = "No tunnel must be created when neither Grafana implementation is enabled."
   }
 }
+
+run "select_private_api_endpoint" {
+  command = plan
+
+  variables {
+    enable_k8s_node_group_sa     = false
+    mk8s_cluster_public_endpoint = false
+  }
+
+  override_resource {
+    target          = nebius_mk8s_v1_cluster.k8s-cluster
+    override_during = plan
+    values = {
+      status = {
+        control_plane = {
+          endpoints = {
+            private_endpoint = "https://private.example.test"
+            public_endpoint  = null
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = local.kubernetes_api_endpoint == "https://private.example.test"
+    error_message = "The shared providers must select the private API endpoint."
+  }
+}
+
+run "select_public_api_endpoint" {
+  command = plan
+
+  variables {
+    enable_k8s_node_group_sa     = false
+    mk8s_cluster_public_endpoint = true
+  }
+
+  override_resource {
+    target          = nebius_mk8s_v1_cluster.k8s-cluster
+    override_during = plan
+    values = {
+      status = {
+        control_plane = {
+          endpoints = {
+            private_endpoint = "https://private.example.test"
+            public_endpoint  = "https://public.example.test"
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = local.kubernetes_api_endpoint == "https://public.example.test"
+    error_message = "The shared providers must select the public API endpoint."
+  }
+}

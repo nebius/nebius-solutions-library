@@ -597,13 +597,7 @@ Grafana bundled with Prometheus. If both implementations are enabled, both URLs
 use the same tunnel and agent. Both Grafana services use `ClusterIP`.
 Other recipes can publish their own HTTP services with the [Nebius Tunnel module](../modules/nebius-tunnel).
 
-**Kubernetes API access during installation.** Terraform uses the cluster's
-public API endpoint to create the agent's Secret and install its Helm chart.
-We verified this with `mk8s_cluster_public_endpoint = true`. Installation on
-a cluster with only a private API endpoint is unverified and may fail because
-the recipe's shared providers select the public endpoint. Once installed, the
-agent connects outbound to Nebius. Dashboard viewers only need the Grafana URL
-and their Grafana credentials.
+**Kubernetes API access during installation.** Terraform uses the public API endpoint when `mk8s_cluster_public_endpoint = true` and the private endpoint when it is `false`. For a private-only cluster, run Terraform from a bastion or runner that can reach the private Kubernetes API. This applies to Helm, Kubernetes, and kubectl resources throughout the recipe. After installation, the agent connects outbound to Nebius and dashboard viewers use the tunnel URL.
 
 **If tunnel installation fails.** With the default settings Terraform skips the tunnel, its IAM resources, and the agent. After opting in, a permissions error or an agent that cannot register with the Nebius edge will fail the apply. Helm waits for the agent so a successful installation means it became ready. Check project access to Tunnels and the permissions to create the tunnel IAM resources, then retry. To finish with internal Grafana access, set `grafana_tunnel = { enabled = false }`, apply again, and use port forwarding.
 
