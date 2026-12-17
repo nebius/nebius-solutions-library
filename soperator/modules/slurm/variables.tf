@@ -10,7 +10,7 @@ variable "operator_version" {
 
   validation {
     condition     = can(regex("^(5[.][1-9][0-9]*|([6-9]|[1-9][0-9]+)[.][0-9]+)[.][0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$", var.operator_version))
-    error_message = "The Pro recipe requires an Soperator chart version of 5.1.0 or later, including CI builds such as 5.1.0-r2c0d18a3. For older charts, use the matching Pro recipe."
+    error_message = "The Pro recipe requires an Soperator chart version of 6.0.0 or later, including CI builds such as 6.0.0-r2c0d18a3. For older charts, use the matching Pro recipe."
   }
 }
 
