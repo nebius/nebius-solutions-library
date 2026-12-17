@@ -83,6 +83,11 @@ To deploy the solution, follow these steps:
    source ./environment.sh
    ```
 
+   If the project has no subnet, `environment.sh` creates the project's default
+   network (named `default-network`, with its subnet, IP pools and route table)
+   and uses its subnet. This requires Nebius CLI 0.12.301 or later; run
+   `nebius update` if your version is older.
+
 4. Initialize Terraform:
    ```bash
    terraform init

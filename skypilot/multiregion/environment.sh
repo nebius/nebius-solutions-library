@@ -27,19 +27,26 @@ fi
 unset NEBIUS_IAM_TOKEN
 export NEBIUS_IAM_TOKEN=$(nebius iam get-access-token)
 
-NEBIUS_VPC_SUBNET_ID_REGION1=$(nebius vpc subnet list \
-  --parent-id "${NEBIUS_PROJECT_ID_REGION1}" \
-  --format json \
-  | jq -r '.items[0].metadata.id')
-NEBIUS_VPC_SUBNET_ID_REGION2=$(nebius vpc subnet list \
-  --parent-id "${NEBIUS_PROJECT_ID_REGION2}" \
-  --format json \
-  | jq -r '.items[0].metadata.id')
-
-if [ -z "${NEBIUS_VPC_SUBNET_ID_REGION1}" ] || [ -z "${NEBIUS_VPC_SUBNET_ID_REGION2}" ]; then
+resolve_vpc_subnet() (
+  local project_id=$1 list_cli=${2:-nebius} json subnet_id create_exit
+  json=$("$list_cli" vpc subnet list --parent-id "$project_id" --format json) || exit $?
+  subnet_id=$(jq -r '.items[0].metadata.id // empty' <<< "$json") || exit $?
+  if [ -z "$subnet_id" ]; then
+    nebius vpc v1 network create-default --name default-network --parent-id "$project_id" >/dev/null || {
+      create_exit=$?
+      [ "$create_exit" -eq 14 ] || exit "$create_exit" # ALREADY_EXISTS
+    }
+    json=$(nebius vpc v1 network get-default --parent-id "$project_id" --format json) || exit $?
+    subnet_id=$(jq -er '.subnet.metadata.id // empty' <<< "$json") || exit $?
+  fi
+  printf '%s\n' "$subnet_id"
+)
+if ! NEBIUS_VPC_SUBNET_ID_REGION1=$(resolve_vpc_subnet "${NEBIUS_PROJECT_ID_REGION1}") ||
+   ! NEBIUS_VPC_SUBNET_ID_REGION2=$(resolve_vpc_subnet "${NEBIUS_PROJECT_ID_REGION2}"); then
   echo "Error: failed to resolve subnet IDs for regions ${NEBIUS_REGION1} and/or ${NEBIUS_REGION2}"
-  return 1
+  return 1 2>/dev/null || exit 1
 fi
+unset -f resolve_vpc_subnet
 
 export NEBIUS_VPC_SUBNET_ID_REGION1
 export NEBIUS_VPC_SUBNET_ID_REGION2
