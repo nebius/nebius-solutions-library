@@ -39,6 +39,7 @@ run "nebius_grafana_only" {
   command = plan
 
   variables {
+    grafana_tunnel    = { enabled = true }
     enable_grafana    = true
     enable_prometheus = false
   }
@@ -62,6 +63,7 @@ run "prometheus_grafana_only" {
   command = plan
 
   variables {
+    grafana_tunnel    = { enabled = true }
     enable_grafana    = false
     enable_prometheus = true
   }
@@ -80,6 +82,7 @@ run "both_grafana_implementations" {
   command = plan
 
   variables {
+    grafana_tunnel    = { enabled = true }
     enable_grafana    = true
     enable_prometheus = true
   }
@@ -96,6 +99,24 @@ run "both_grafana_implementations" {
   assert {
     condition     = toset(keys(output.grafana_tunnel_urls)) == toset(["nebius", "prometheus"])
     error_message = "Both Grafana implementations must receive public URLs."
+  }
+}
+
+run "tunnel_disabled_by_default" {
+  command = plan
+
+  variables {
+    enable_grafana    = true
+    enable_prometheus = true
+  }
+
+  plan_options {
+    target = [module.grafana_tunnel]
+  }
+
+  assert {
+    condition     = !local.grafana_tunnel_enabled && length(module.grafana_tunnel) == 0 && length(output.grafana_tunnel_urls) == 0
+    error_message = "Omitting grafana_tunnel must create no tunnel and publish no URLs."
   }
 }
 
@@ -124,6 +145,7 @@ run "no_grafana_enabled" {
   command = plan
 
   variables {
+    grafana_tunnel    = { enabled = true }
     enable_grafana    = false
     enable_prometheus = false
   }

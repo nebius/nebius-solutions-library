@@ -450,7 +450,7 @@ variable "enable_prometheus" {
 variable "grafana_tunnel" {
   description = "Public Nebius Tunnel configuration for enabled Grafana installations. The tunnel is created when enabled and at least one Grafana implementation is enabled."
   type = object({
-    enabled       = optional(bool, true)
+    enabled       = optional(bool, false)
     chart_version = optional(string, "1.2.0")
   })
   default  = {}

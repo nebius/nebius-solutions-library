@@ -415,7 +415,7 @@ enable_nebius_o11y_agent = true  # Enable or disable Nebius Observability Agent 
 enable_grafana           = true  # Enable or disable Grafana® solution by Nebius used together with Nebius Observability Agent
 enable_prometheus        = false # Enable or disable Prometheus and Grafana deployment for local metric storage (not using Nebius observability stack)
 grafana_tunnel = {
-  enabled = true # Use Nebius Tunnels (preview) to publish a public HTTPS login URL per enabled Grafana.
+  enabled = false # Set to true to publish a public HTTPS login URL per enabled Grafana.
 }
 loki = {
   enabled            = false
@@ -423,10 +423,7 @@ loki = {
 }
 ```
 
-**Upgrade note:** `grafana_tunnel.enabled` defaults to `true`. If your existing
-deployment has Grafana enabled and you omit this setting, the next apply
-publishes its login page over HTTPS. To opt out before upgrading, follow
-[Access Grafana with port forwarding](#access-grafana-with-port-forwarding).
+New and existing deployments use [port forwarding](#access-grafana-with-port-forwarding) by default.
 
 ### Storage configuration
 
@@ -588,8 +585,8 @@ kubectl get pods -A
 ## Observability
 
 The default observability stack uses the Nebius Observability Agent and Grafana
-solution by Nebius. By default, Terraform uses [Nebius Tunnels (preview)](https://docs.nebius.com/tunnels)
-to publish a public HTTPS login URL for each enabled Grafana. To retrieve the URLs, run
+solution by Nebius. To opt in to [Nebius Tunnels (preview)](https://docs.nebius.com/tunnels)
+and publish a public HTTPS login URL per enabled Grafana, set `grafana_tunnel = { enabled = true }` in your `.tfvars` and apply. Retrieve the URLs with
 
 ```bash
 terraform output -json grafana_tunnel_urls
@@ -647,7 +644,7 @@ If you have lost access, use Grafana's reset procedure against the same database
 
 ### Access Grafana with port forwarding
 
-To opt out of the preview, set this in your `.tfvars` file and run `terraform apply`:
+To remove a previously enabled tunnel, set this in your `.tfvars` file and run `terraform apply`:
 
 ```hcl
 grafana_tunnel = { enabled = false }
