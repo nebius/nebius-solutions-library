@@ -31,6 +31,11 @@ run "publish_http_services" {
   command = apply
 
   assert {
+    condition     = helm_release.agent.wait && helm_release.agent.atomic
+    error_message = "An opted-in tunnel must wait for the agent and roll back a failed Helm install."
+  }
+
+  assert {
     condition = output.urls == tomap({
       status = "https://statuspage-abcdef123456789.tunnel.applications.eu-west1.nebius.cloud"
       docs   = "https://teamdocs-abcdef123456789.tunnel.applications.eu-west1.nebius.cloud"

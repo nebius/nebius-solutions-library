@@ -605,6 +605,8 @@ the recipe's shared providers select the public endpoint. Once installed, the
 agent connects outbound to Nebius. Dashboard viewers only need the Grafana URL
 and their Grafana credentials.
 
+**If tunnel installation fails.** With the default settings Terraform skips the tunnel, its IAM resources, and the agent. After opting in, a permissions error or an agent that cannot register with the Nebius edge will fail the apply. Helm waits for the agent so a successful installation means it became ready. Check project access to Tunnels and the permissions to create the tunnel IAM resources, then retry. To finish with internal Grafana access, set `grafana_tunnel = { enabled = false }`, apply again, and use port forwarding.
+
 **HTTPS and certificates.** For the generated tunnel URL, the browser verifies
 the TLS certificate served by the Nebius edge. Nebius manages DNS and the
 certificate for this hostname. Operators do not need to provision or renew the
