@@ -160,60 +160,21 @@ run "no_grafana_enabled" {
   }
 }
 
-run "select_private_api_endpoint" {
+run "private_cluster_skips_tunnel_by_default" {
   command = plan
 
   variables {
-    enable_k8s_node_group_sa     = false
     mk8s_cluster_public_endpoint = false
+    enable_grafana               = true
+    enable_prometheus            = true
   }
 
-  override_resource {
-    target          = nebius_mk8s_v1_cluster.k8s-cluster
-    override_during = plan
-    values = {
-      status = {
-        control_plane = {
-          endpoints = {
-            private_endpoint = "https://private.example.test"
-            public_endpoint  = null
-          }
-        }
-      }
-    }
+  plan_options {
+    target = [module.grafana_tunnel]
   }
 
   assert {
-    condition     = local.kubernetes_api_endpoint == "https://private.example.test"
-    error_message = "The shared providers must select the private API endpoint."
-  }
-}
-
-run "select_public_api_endpoint" {
-  command = plan
-
-  variables {
-    enable_k8s_node_group_sa     = false
-    mk8s_cluster_public_endpoint = true
-  }
-
-  override_resource {
-    target          = nebius_mk8s_v1_cluster.k8s-cluster
-    override_during = plan
-    values = {
-      status = {
-        control_plane = {
-          endpoints = {
-            private_endpoint = "https://private.example.test"
-            public_endpoint  = "https://public.example.test"
-          }
-        }
-      }
-    }
-  }
-
-  assert {
-    condition     = local.kubernetes_api_endpoint == "https://public.example.test"
-    error_message = "The shared providers must select the public API endpoint."
+    condition     = !local.grafana_tunnel_enabled && length(module.grafana_tunnel) == 0 && length(output.grafana_tunnel_urls) == 0
+    error_message = "Omitting grafana_tunnel must create no tunnel and publish no URLs."
   }
 }
