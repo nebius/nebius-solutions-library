@@ -588,10 +588,10 @@ public_o11y_enabled = true
 allow_o11y_region_migration = false
 
 # K8s version of the Mk8s cluster.
-k8s_version = "1.36"
+k8s_version = "1.37"
 
 # Mk8s node infra version to pin in Mk8s nodegroups.
-node_group_version = "82"
+node_group_version = "86"
 
 # Whether to add public IP address for each K8s node.
 k8s_cluster_node_ssh_access_public_ip = false
