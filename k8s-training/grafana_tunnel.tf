@@ -30,5 +30,10 @@ module "grafana_tunnel" {
   chart_version = var.grafana_tunnel.chart_version
   services      = local.grafana_tunnel_services
 
-  depends_on = [module.o11y]
+  depends_on = [
+    module.o11y,
+    nebius_mk8s_v1_node_group.cpu-only,
+    nebius_mk8s_v1_node_group.gpu,
+    nebius_mk8s_v1_node_group.gb300,
+  ]
 }
