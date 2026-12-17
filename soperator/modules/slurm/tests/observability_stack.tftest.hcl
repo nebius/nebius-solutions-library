@@ -5,7 +5,7 @@ mock_provider "local" {}
 variables {
   name                       = "observability-stack-test"
   cluster_name               = "observability-stack-test"
-  operator_version           = "5.1.0-r9e5600cd"
+  operator_version           = "6.0.0-r9e5600cd"
   iam_tenant_id              = "tenant-test"
   iam_project_id             = "project-test"
   k8s_cluster_context        = "test-context"
