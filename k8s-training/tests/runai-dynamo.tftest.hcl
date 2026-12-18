@@ -283,6 +283,33 @@ run "runai_official_worker" {
   }
 }
 
+run "worker_with_cluster_local_serving" {
+  command = plan
+  providers = {
+    nebius     = nebius.native
+    helm       = helm
+    kubernetes = kubernetes
+    kubectl    = kubectl
+  }
+  module { source = "../modules/runai" }
+  variables {
+    parent_id       = "project-test-only"
+    cluster_id      = "mk8scluster-test-only"
+    region          = "test-region"
+    bootstrap_token = "test-only-bootstrap"
+    config = {
+      domain            = "worker.example.com"
+      control_plane_url = "https://runai.example.com"
+      cluster_uid       = "test-cluster"
+      serving           = { spec = "version: \"1.23.0\"" }
+    }
+  }
+  assert {
+    condition     = length(kubectl_manifest.serving) == 1 && length(kubectl_manifest.serving_ingress) == 0 && length(kubernetes_service_v1.inference) == 0
+    error_message = "A worker without an inference domain must keep serving cluster-local."
+  }
+}
+
 run "unregistered_worker_prerequisites_only" {
   command = plan
   module { source = "../modules/runai" }
@@ -295,6 +322,46 @@ run "unregistered_worker_prerequisites_only" {
   assert {
     condition     = length(helm_release.worker) == 0 && length(nebius_applications_v1alpha1_k8s_release.ingress) == 1 && length(nebius_applications_v1alpha1_k8s_release.prometheus_operator) == 1
     error_message = "Worker registration must be staged after its real endpoint and prerequisites exist."
+  }
+}
+
+run "dynamo_without_nim_operator" {
+  command = plan
+  variables {
+    enable_runai        = true
+    enable_dynamo       = true
+    enable_nim_operator = false
+    runai               = { role = "worker", domain = "worker.example.com" }
+    regional_registry = {
+      name               = "runai-workloads"
+      publisher_group_id = "group-test-only"
+    }
+  }
+  plan_options {
+    target = [module.dynamo, module.nim_operator, nebius_iam_v1_access_permit.regional_registry_publisher]
+  }
+  assert {
+    condition     = length(module.dynamo) == 1 && length(module.nim_operator) == 0
+    error_message = "Disabling the NIM Operator must leave Dynamo enabled."
+  }
+  assert {
+    condition     = nebius_registry_v1_registry.regional[0].parent_id == var.parent_id && nebius_iam_v1_access_permit.regional_registry_publisher[0].parent_id == "group-test-only"
+    error_message = "The workload registry and its publisher grant must stay within the selected deployment scope."
+  }
+}
+
+run "nim_operator_without_dynamo" {
+  command = plan
+  variables {
+    enable_runai        = true
+    enable_dynamo       = false
+    enable_nim_operator = true
+    runai               = { role = "worker", domain = "worker.example.com" }
+  }
+  plan_options { target = [module.dynamo, module.nim_operator] }
+  assert {
+    condition     = length(module.dynamo) == 0 && length(module.nim_operator) == 1
+    error_message = "Disabling Dynamo must leave the NIM Operator enabled."
   }
 }
 

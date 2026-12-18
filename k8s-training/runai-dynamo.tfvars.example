@@ -67,14 +67,12 @@ runai = {
           serviceMonitor: {enabled: true}
   YAML
   serving = {
-    inference_domain = "*.models.eu2.example.com"
-    spec             = <<-YAML
+    spec = <<-YAML
       version: "1.23.0"
-      high-availability: {replicas: 2}
       ingress:
         kourier: {enabled: true, service-type: ClusterIP}
       config:
-        domain: {models.eu2.example.com: ""}
+        domain: {svc.cluster.local: ""}
         autoscaler: {enable-scale-to-zero: "true"}
         features:
           kubernetes.podspec-affinity: enabled
@@ -91,9 +89,10 @@ runai = {
           multi-container-probing: enabled
           secure-pod-defaults: enabled
         network:
-          domainTemplate: '{{.Name}}-{{.Namespace}}.{{.Domain}}'
+          domainTemplate: '{{.Name}}.{{.Namespace}}.{{.Domain}}'
           ingress-class: kourier.ingress.networking.knative.dev
-          default-external-scheme: https
+          default-external-scheme: http
+          default-visibility: cluster-local
         observability:
           metrics-protocol: prometheus
           request-metrics-protocol: http/protobuf
@@ -112,17 +111,12 @@ opencost = {
 }
 enable_grafana           = false
 enable_prometheus        = false
-enable_nebius_o11y_agent = false
-loki                     = { enabled = false }
+enable_nebius_o11y_agent = true
+mk8s_cluster_audit_logs  = true
+loki                     = { enabled = true, replication_factor = 3, values_file = "runai-loki-values.yaml" }
+regional_registry        = { name = "runai-workloads" }
 
-# Terraform creates the prerequisite Secrets from protected files, using write-only data.
 platform_namespaces = ["runai", "knative-serving", "dcgm-exporter"]
-platform_secrets = {
-  serving_tls = {
-    name       = "runai-cluster-inference-tls", namespace = "knative-serving", type = "kubernetes.io/tls"
-    data_files = { "tls.crt" = "/secure/models-eu2.crt", "tls.key" = "/secure/models-eu2.key" }
-  }
-}
 # Customer onboarding, buckets, notebooks, model/cache manifests and workloads
 # belong to the external application.
 

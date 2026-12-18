@@ -62,3 +62,31 @@ output "runai_url" {
   description = "Run:ai control-plane or regional worker HTTPS endpoint."
   value       = one(module.runai[*].url)
 }
+
+output "runai_connection" {
+  description = "Infrastructure coordinates for attaching an application to the fleet after Run:ai registration."
+  value = var.enable_runai ? {
+    schemaVersion = 1
+    tenantId      = var.tenant_id
+    projectId     = var.parent_id
+    region        = var.region
+    role          = local.runai_worker ? "worker" : "control-plane"
+    clusterId     = local.runai_registered ? var.runai.cluster_uid : null
+    runaiApiUrl   = local.runai_worker ? try(var.runai.control_plane_url, null) : one(module.runai[*].url)
+    placementPools = [for index, pool in local.gpu_groups : {
+      alias    = lookup(pool.labels, "runai.nebius/pool", "gpu-${index}")
+      platform = pool.platform
+      preset   = pool.preset
+    }]
+    registry = local.regional_registry == null ? null : {
+      id  = local.regional_registry.id
+      url = "${local.regional_registry.status.registry_fqdn}/${trimprefix(local.regional_registry.id, "registry-")}"
+    }
+    capabilities = {
+      dynamo      = var.enable_dynamo
+      nimOperator = var.enable_nim_operator
+      serving     = try(var.runai.serving != null, false)
+      audit       = var.mk8s_cluster_audit_logs
+    }
+  } : null
+}

@@ -28,9 +28,21 @@ variable "cluster_name" {
   default     = "k8s-training"
 }
 
+variable "cluster_labels" {
+  description = "Labels to attach to the MK8s cluster."
+  type        = map(string)
+  default     = null
+}
+
 variable "k8s_version" {
   description = "Kubernetes version to be used in the cluster. Leave null to use backend default (recommended), or choose 1.31 or above."
   type        = string
+  default     = null
+}
+
+variable "mk8s_cluster_authentication" {
+  description = "Optional native MK8s customer JWT authentication configuration."
+  type        = any
   default     = null
 }
 
@@ -439,6 +451,12 @@ variable "mk8s_cluster_public_endpoint" {
   default     = true
 }
 
+variable "mk8s_cluster_audit_logs" {
+  description = "Enable managed Kubernetes control plane audit logs."
+  type        = bool
+  default     = false
+}
+
 variable "enable_k8s_node_group_sa" {
   description = "Enable K8S Node Group Service Account"
   type        = bool
@@ -485,6 +503,12 @@ variable "enable_nebius_o11y_agent" {
   default     = true
 }
 
+variable "nebius_o11y_agent_values" {
+  description = "Optional YAML values for the Nebius Observability Agent Marketplace application."
+  type        = string
+  default     = null
+}
+
 variable "collectK8sClusterMetrics" {
   description = "Enable collection of Kubernetes cluster metrics in Nebius Observability Agent"
   type        = bool
@@ -502,6 +526,7 @@ variable "loki" {
     enabled            = optional(bool, false)
     region             = optional(string)
     replication_factor = optional(number)
+    values_file        = optional(string)
   })
 }
 
@@ -619,6 +644,17 @@ variable "kuberay_serve_config_v2" {
   description = "Represents the configuration that Ray Serve uses to deploy the application"
   type        = string
   default     = null
+}
+
+variable "kueue" {
+  description = "Optional Kueue installation for GPU queues."
+  type = object({
+    enabled       = optional(bool, false)
+    chart_version = optional(string)
+    namespace     = optional(string)
+    helm_values   = optional(list(string), [])
+  })
+  default = {}
 }
 
 variable "mig_strategy" {

@@ -86,7 +86,8 @@ serviceMonitor: {enabled: false}
 No Knative Operator product exists in the checked Marketplace catalog, so this
 optional prerequisite uses its unchanged official chart. `serving` accepts raw
 `operator_values` and a complete native `KnativeServing.spec` YAML string.
-Create its wildcard TLS Secret and route its inference domain to ingress.
+Omit `serving.inference_domain` for cluster-local serving. For a public
+inference domain, create its wildcard TLS Secret and route the domain to ingress.
 The generated management Tunnel URL does not supply wildcard model DNS/TLS.
 With public Serving and module-owned ingress, `runai-inference` in `ingress-nginx`
 provides a separate HTTPS-only LoadBalancer using the same controller. Query that

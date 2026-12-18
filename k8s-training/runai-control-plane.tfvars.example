@@ -15,7 +15,8 @@ custom_driver              = false
 infiniband_fabric          = ""
 enable_grafana             = false
 enable_prometheus          = false
-enable_nebius_o11y_agent   = false
+enable_nebius_o11y_agent   = true
+mk8s_cluster_audit_logs    = true
 loki                       = { enabled = false }
 network_operator_values    = <<-YAML
   operator:

@@ -4,7 +4,7 @@ terraform {
   required_providers {
     nebius = {
       source  = "nebius/nebius"
-      version = ">= 0.6.70"
+      version = ">= 0.6.80"
     }
     kubernetes = {
       source  = "hashicorp/kubernetes"

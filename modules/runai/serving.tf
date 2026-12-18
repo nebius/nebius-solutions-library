@@ -1,3 +1,7 @@
+locals {
+  serving_external = local.serving ? var.config.serving.inference_domain != null : false
+}
+
 resource "helm_release" "serving_operator" {
   count            = local.serving ? (var.config.serving.install_operator ? 1 : 0) : 0
   name             = "knative-operator"
@@ -24,7 +28,7 @@ resource "kubectl_manifest" "serving" {
 }
 
 resource "kubectl_manifest" "serving_ingress" {
-  count = local.serving ? 1 : 0
+  count = local.serving_external ? 1 : 0
   yaml_body = yamlencode({
     apiVersion = "networking.k8s.io/v1"
     kind       = "Ingress"
@@ -50,7 +54,7 @@ resource "kubectl_manifest" "serving_ingress" {
 }
 
 data "kubernetes_service_v1" "ingress" {
-  count = local.public_endpoint && local.serving && var.config.install_ingress ? 1 : 0
+  count = local.public_endpoint && local.serving_external && var.config.install_ingress ? 1 : 0
   metadata {
     name      = "runai-ingress-controller"
     namespace = "ingress-nginx"
@@ -59,7 +63,7 @@ data "kubernetes_service_v1" "ingress" {
 }
 
 resource "kubernetes_service_v1" "inference" {
-  count = local.public_endpoint && local.serving && var.config.install_ingress ? 1 : 0
+  count = local.public_endpoint && local.serving_external && var.config.install_ingress ? 1 : 0
   metadata {
     name      = "runai-inference"
     namespace = data.kubernetes_service_v1.ingress[0].metadata[0].namespace

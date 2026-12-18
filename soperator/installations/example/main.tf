@@ -70,6 +70,14 @@ locals {
     }
   })
 
+  cluster_platforms = toset(concat(
+    [var.slurm_nodeset_system.resource.platform, var.slurm_nodeset_controller.resource.platform],
+    var.slurm_nodeset_workers[*].resource.platform,
+    local.login_node_group.node_group_enabled ? [local.login_platform] : [],
+    var.accounting_enabled ? var.slurm_nodeset_accounting[*].resource.platform : [],
+    local.slurm_nodeset_nfs[*].resource.platform,
+  ))
+
   # Pull the jail image on a node matching the workers' binary architecture.
   # x86 clusters retain their historical system-node placement.
   populate_jail_node_filter_name = local.login_on_worker_nodes ? "worker" : contains(local.slurm_worker_cpu_platforms, "arm64") ? "login" : "system"
@@ -85,6 +93,14 @@ locals {
         )
       })
       auto_resume = coalesce(nodeset.auto_resume, var.slurm_nodeset_auto_resume)
+      # GB300 workers are fixed-size rack groups; an explicit enabled = true is
+      # rejected by variable validation, so null resolves to false for GB300.
+      autoscaling = merge(nodeset.autoscaling, {
+        enabled = coalesce(
+          nodeset.autoscaling.enabled,
+          nodeset.resource.platform != local.gb300_platform,
+        )
+      })
     })
   ]
 
@@ -263,7 +279,7 @@ locals {
         : min(nodeset.nodes_per_nodegroup, nodeset.size - subset * nodeset.nodes_per_nodegroup) # min=max
       )
       max_size               = nodeset.resource.platform == local.gb300_platform ? nodeset.size : max(1, min(nodeset.nodes_per_nodegroup, nodeset.size - subset * nodeset.nodes_per_nodegroup))
-      autoscaling            = nodeset.resource.platform == local.gb300_platform ? false : nodeset.autoscaling.enabled
+      autoscaling            = nodeset.autoscaling.enabled # Always false for GB300, see slurm_nodeset_workers_with_defaults.
       drain_timeout          = nodeset.drain_timeout
       resource               = nodeset.resource
       boot_disk              = nodeset.boot_disk
@@ -319,7 +335,7 @@ module "filesystem" {
     terraform_data.check_variables,
   ]
 
-  iam_project_id = data.nebius_iam_v1_project.this.id
+  iam_project_id = data.nebius_iam_v2_project.this.id
 
   k8s_cluster_name = local.k8s_cluster_name
 
@@ -386,7 +402,7 @@ module "nfs-server" {
 
   source = "../../../modules/nfs-server"
 
-  parent_id = data.nebius_iam_v1_project.this.id
+  parent_id = data.nebius_iam_v2_project.this.id
   subnet_id = data.nebius_vpc_v1_subnet.this.id
 
   platform      = var.nfs.spec.resource.platform
@@ -448,7 +464,7 @@ module "k8s" {
 
   source = "../../modules/k8s"
 
-  iam_project_id  = data.nebius_iam_v1_project.this.id
+  iam_project_id  = data.nebius_iam_v2_project.this.id
   vpc_subnet_id   = data.nebius_vpc_v1_subnet.this.id
   login_public_ip = var.slurm_login_public_ip
 
@@ -517,7 +533,7 @@ module "nvidia_operator_network" {
   source = "../../../modules/network-operator"
 
   cluster_id = module.k8s.cluster_id
-  parent_id  = data.nebius_iam_v1_project.this.id
+  parent_id  = data.nebius_iam_v2_project.this.id
 
 }
 
@@ -531,10 +547,10 @@ module "nvidia_operator_gpu" {
   source = "../../../modules/gpu-operator"
 
   cluster_id = module.k8s.cluster_id
-  parent_id  = data.nebius_iam_v1_project.this.id
+  parent_id  = data.nebius_iam_v2_project.this.id
 
   enable_dcgm_exporter        = var.dcgm_exporter_enabled == false && var.telemetry_enabled
-  enable_dcgm_service_monitor = var.dcgm_exporter_enabled == false && var.telemetry_enabled
+  enable_dcgm_service_monitor = var.dcgm_exporter_enabled == false && var.telemetry_enabled && var.prometheus_crds_enabled
   relabel_dcgm_exporter       = var.telemetry_enabled
 
 }
@@ -560,6 +576,7 @@ module "o11y" {
 
 module "slurm" {
   depends_on = [
+    terraform_data.check_driver_presets,
     module.k8s,
     module.o11y,
     module.fluxcd,
@@ -597,7 +614,8 @@ module "slurm" {
   opentelemetry_delete_jail_logs_min_age    = var.opentelemetry_delete_jail_logs_min_age
 
   use_preinstalled_gpu_drivers      = var.use_preinstalled_gpu_drivers
-  cuda_version                      = lookup(var.platform_cuda_versions, local.slurm_nodeset_workers[0].resource.platform)
+  ubuntu_version                    = var.ubuntu_version
+  cuda_version                      = local.cuda_version
   controller_state_on_filestore     = var.controller_state_on_filestore
   accounting_storage_size_gibibytes = var.accounting_storage_size_gibibytes
 
@@ -607,6 +625,17 @@ module "slurm" {
     login      = var.slurm_nodeset_login.size
   }
   login_autoscaling = var.slurm_nodeset_login.autoscaling
+
+  login_image_storage = {
+    enabled = var.slurm_login_image_disk.enabled
+    spec = var.slurm_login_image_disk.enabled ? {
+      size_gibibytes     = var.slurm_login_image_disk.spec.size_gibibytes
+      filesystem_type    = var.slurm_login_image_disk.spec.filesystem_type
+      storage_class_name = replace("${local.storage_class_prefix}-${lower(var.slurm_login_image_disk.spec.disk_type)}-${lower(var.slurm_login_image_disk.spec.filesystem_type)}", "_", "-")
+    } : null
+  }
+  login_user_isolation_enabled = var.slurm_login_user_isolation_enabled
+  pam_slurm_adopt              = var.pam_slurm_adopt
 
   # Resolved tier (auto-derived from the worker count unless var.sizing_tier_override forces it).
   sizing_tier_override = module.sizing.sizing_tier
@@ -693,12 +722,10 @@ module "slurm" {
   }
 
   nfs_in_k8s = {
-    enabled         = var.nfs_in_k8s.enabled
-    version         = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.version : null
-    use_stable_repo = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.use_stable_repo : null
-    size_gibibytes  = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.size_gibibytes : null
-    storage_class   = var.nfs_in_k8s.enabled ? replace("compute-csi-${lower(var.nfs_in_k8s.spec.disk_type)}-${lower(var.nfs_in_k8s.spec.filesystem_type)}", "_", "-") : null
-    threads         = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.threads : null
+    enabled        = var.nfs_in_k8s.enabled
+    size_gibibytes = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.size_gibibytes : null
+    storage_class  = var.nfs_in_k8s.enabled ? replace("compute-csi-${lower(var.nfs_in_k8s.spec.disk_type)}-${lower(var.nfs_in_k8s.spec.filesystem_type)}", "_", "-") : null
+    threads        = var.nfs_in_k8s.enabled ? var.nfs_in_k8s.spec.threads : null
   }
   nfs_node_group_enabled = local.slurm_nodeset_nfs != null
 
@@ -707,6 +734,7 @@ module "slurm" {
   rest_enabled                    = var.slurm_rest_enabled
   accounting_enabled              = var.accounting_enabled
   telemetry_enabled               = var.telemetry_enabled
+  prometheus_crds_enabled         = var.prometheus_crds_enabled
   dcgm_exporter_enabled           = var.dcgm_exporter_enabled
   public_o11y_enabled             = var.public_o11y_enabled
   soperator_notifier              = var.soperator_notifier
@@ -766,6 +794,7 @@ module "slurm" {
     gres_name                                = lookup(module.resources.gres_name_by_platform, nodeset.resource.platform, null)
     gres_config                              = lookup(module.resources.gres_config_by_platform, nodeset.resource.platform, null)
     auto_resume                              = nodeset.auto_resume
+    auto_suspend_seconds                     = nodeset.auto_suspend_seconds
     create_partition                         = nodeset.create_partition != null ? nodeset.create_partition : false
     partition_topology                       = nodeset.resource.platform == local.gb300_platform ? "block-nvl72" : startswith(nodeset.resource.platform, "gpu-") ? "tree-ib" : "flat"
     ephemeral_nodes                          = nodeset.ephemeral_nodes

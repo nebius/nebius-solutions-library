@@ -1,6 +1,7 @@
 resource "nebius_mk8s_v1_cluster" "k8s-cluster" {
   parent_id = var.parent_id
   name      = var.cluster_name
+  labels    = var.cluster_labels
   control_plane = {
     endpoints = {
       public_endpoint = var.mk8s_cluster_public_endpoint ? {} : null
@@ -8,6 +9,8 @@ resource "nebius_mk8s_v1_cluster" "k8s-cluster" {
     etcd_cluster_size = var.etcd_cluster_size
     subnet_id         = var.subnet_id
     version           = var.k8s_version
+    authentication    = var.mk8s_cluster_authentication
+    audit_logs        = var.mk8s_cluster_audit_logs ? {} : null
   }
 }
 

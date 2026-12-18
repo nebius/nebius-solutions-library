@@ -18,6 +18,16 @@ output "platform_regions" {
   value       = local.platform_regions
 }
 
+output "cuda_versions_by_ubuntu_platform" {
+  description = "Pinned default and allowed CUDA image versions for each supported Ubuntu release and worker platform."
+  value       = local.cuda_versions_by_ubuntu_platform
+}
+
+output "ubuntu_versions_by_region_platform" {
+  description = "Allowed Soperator image Ubuntu versions by region and compute platform."
+  value       = local.ubuntu_versions_by_region_platform
+}
+
 output "cpu_platform_by_platform" {
   description = "Map of binary-compatible CPU platform grouped by Nebius platform."
   value       = local.cpu_platform_by_platform

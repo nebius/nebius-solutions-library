@@ -46,7 +46,7 @@ variable "config" {
       backup_retention_days = optional(number, 7)
     }), {})
     serving = optional(object({
-      inference_domain = string
+      inference_domain = optional(string)
       tls_secret_name  = optional(string, "runai-cluster-inference-tls")
       install_operator = optional(bool, true)
       operator_version = optional(string, "1.23.0")
@@ -88,12 +88,12 @@ variable "config" {
   }
 
   validation {
-    condition = var.config.serving == null ? true : var.config.role == "worker" && (
+    condition = var.config.serving == null ? true : var.config.role == "worker" && (var.config.serving.inference_domain == null ? true : (
       startswith(var.config.serving.inference_domain, "*.") &&
       !strcontains(var.config.serving.inference_domain, "://") &&
       trimspace(var.config.serving.tls_secret_name) != ""
-    )
-    error_message = "serving requires a worker role, wildcard inference_domain and existing TLS Secret name."
+    ))
+    error_message = "serving requires a worker role; external serving requires a wildcard inference_domain and existing TLS Secret name."
   }
 }
 
