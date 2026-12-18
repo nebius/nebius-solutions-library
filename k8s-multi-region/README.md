@@ -76,18 +76,30 @@ driverless nodes; the existing Marketplace device-plugin package supplies discov
 
 ## Run:ai workers
 
-The Run:ai/Dynamo profile connects three example worker clusters to one existing
-control plane. First provision that separate CPU cluster using
-[`runai-control-plane.tfvars.example`](../k8s-training/runai-control-plane.tfvars.example).
-That profile creates the published Marketplace control plane, managed PostgreSQL
-and a generated public URL. Workers use NVIDIA's unchanged 3.0.17 Helm chart.
-First create each worker's `public_endpoint` and prerequisites with its own
-protected Tunnel key files, `cluster_uid = ""` and dependent extensions disabled.
-Register its actual `runai_url` through the native UI/API, then supply the UUID
-and fresh bootstrap token file. Verify Connected before enabling Dynamo, which
-reuses Run:ai's KAI owner. Wildcard model DNS/TLS remains a separate prerequisite;
-the management Tunnel URL does not supply it. Terragrunt handles fleet execution
-and Terraform installs the shared components.
+The Run:ai/Dynamo profile defines a CPU-only control unit and two worker units.
+Set `control_cluster` to the control unit's key. Workers then obtain their
+control-plane URL from its applied `runai_url` output. For a separately managed
+control plane, omit `control_cluster` and supply each worker's `control_plane_url`.
+
+Generate the stack and plan and apply the control unit first. The control unit
+creates the Marketplace control plane and managed PostgreSQL. Check the deployed
+Run:ai version matches the pinned worker chart before registration. Marketplace
+slugs resolve the currently published packages.
+
+Initially create each worker's endpoint and prerequisites with its own protected
+Tunnel key files and `cluster_uid = ""`. Leave `runai.serving`, Dynamo, the NIM
+Operator and OpenCost disabled during this stage. Register each worker's
+`runai_url` through the native UI/API, then supply its UUID and fresh bootstrap
+token file. Verify Connected and enable the chosen worker extensions. Set
+`enable_dynamo` or `enable_nim_operator` to `false` to opt out independently.
+
+The profile enables MK8s audit and Nebius Observability. Copy
+[`runai-loki-values.yaml`](../k8s-training/runai-loki-values.yaml) to the supplied
+absolute path for the monitoring worker. The profile creates a registry per
+worker region. Select an existing registry with `regional_registry.existing_id`
+where appropriate. Read `runai_connection` from each registered unit to attach
+an application. Store its credentials separately. Model serving remains
+cluster-local unless you supply public serving inputs and wildcard DNS/TLS.
 
 References: [native stack expansion](https://docs.terragrunt.com/reference/hcl/blocks/#expansion),
 [Terragrunt state backends](https://docs.terragrunt.com/features/units/state-backend/),

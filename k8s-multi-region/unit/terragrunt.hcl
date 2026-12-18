@@ -17,4 +17,15 @@ remote_state {
   config = values.backend
 }
 
-inputs = values.inputs
+locals {
+  managed_worker = values.control_cluster != "" && try(values.inputs.enable_runai, false) && try(values.inputs.runai.role, "worker") == "worker"
+}
+
+dependency "control" {
+  config_path = "../${values.control_cluster}"
+  enabled     = local.managed_worker
+}
+
+inputs = merge(values.inputs, local.managed_worker ? {
+  runai = merge(values.inputs.runai, { control_plane_url = dependency.control.outputs.runai_url })
+} : {})

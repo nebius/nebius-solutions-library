@@ -87,6 +87,10 @@ locals {
       node_count = local.gb300_nodes_per_rack
     }
   }
+  kueue_gpu_groups_by_flavor = merge(
+    { for index, group in nebius_mk8s_v1_node_group.gpu : "nebius-gpu-${index}" => group.id },
+    { for rack, group in nebius_mk8s_v1_node_group.gb300 : "nebius-gb300-${rack}" => group.id },
+  )
   use_driverfull_gpu = var.gpu_nodes_driverfull_image || local.gb300_enabled
   gpu_operator_cdi_enabled = (
     !local.use_driverfull_gpu &&

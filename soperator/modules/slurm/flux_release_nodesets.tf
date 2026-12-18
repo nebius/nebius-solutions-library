@@ -1,11 +1,13 @@
-resource "local_file" "flux_release_rendered_nodesets" {
-  filename = "${path.root}/assets/render/flux_release_nodesets.yaml"
-
-  content = templatefile("${path.module}/templates/helm_values/flux_release_nodesets.yaml.tftpl", {
+locals {
+  # Rendered separately from the resource so the values can be asserted on at
+  # plan time (a resource attribute is only readable once the resource exists).
+  flux_release_rendered_nodesets = templatefile("${path.module}/templates/helm_values/flux_release_nodesets.yaml.tftpl", {
     version          = var.operator_version
     namespace        = "soperator"
     release_name     = "soperator-nodesets"
     cluster_name     = var.name
+    ubuntu_version   = var.ubuntu_version
+    cuda_version     = var.cuda_version
     apparmor_profile = local.apparmor_profile
     slurm_node_extra = local.slurm_node_extra
 
@@ -72,4 +74,9 @@ resource "local_file" "flux_release_rendered_nodesets" {
       resources                   = local.resources.sssd
     }
   })
+}
+
+resource "local_file" "flux_release_rendered_nodesets" {
+  filename = "${path.root}/assets/render/flux_release_nodesets.yaml"
+  content  = local.flux_release_rendered_nodesets
 }

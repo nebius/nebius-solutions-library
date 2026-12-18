@@ -1,5 +1,7 @@
 # Terragrunt expands this cluster map into separate regional Terraform states.
 # Export TF_VAR_iam_token separately; keep credentials out of these examples.
+control_cluster = "runai-control"
+
 defaults = {
   loki                          = { enabled = false }
   tenant_id                     = "tenant-REPLACE"
@@ -26,7 +28,7 @@ defaults = {
         initContainer:
           enable: false
   YAML
-  enable_filestore              = true
+  enable_filestore              = false
   existing_filestore            = ""
   filestore_disk_size_gibibytes = 1024
   filestore_forbid_deletion     = true
@@ -37,7 +39,8 @@ defaults = {
   enable_runai                  = true
   enable_grafana                = false
   enable_prometheus             = false
-  enable_nebius_o11y_agent      = false
+  enable_nebius_o11y_agent      = true
+  mk8s_cluster_audit_logs       = true
   enable_mpi_operator           = true
   mpi_operator                  = { version = "0.8.2" }
   enable_opencost               = true
@@ -59,6 +62,28 @@ defaults = {
 
 
 clusters = {
+  runai-control = {
+    parent_id           = "project-REPLACE-eu"
+    subnet_id           = "vpcsubnet-REPLACE-eu"
+    region              = "eu-north1"
+    gpu_node_groups     = 0
+    enable_filestore    = false
+    enable_dynamo       = false
+    enable_nim_operator = false
+    enable_opencost     = false
+    enable_mpi_operator = false
+    platform_namespaces = []
+    platform_releases   = {}
+    runai = {
+      role                    = "control-plane"
+      public_endpoint         = true
+      admin_password_file     = "/secure/runai-admin-password"
+      database_password_file  = "/secure/runai-database-password"
+      tunnel_public_key_file  = "/secure/runai-control-tunnel.pub"
+      tunnel_private_key_file = "/secure/runai-control-tunnel.pem"
+    }
+  }
+
   eu-north1 = {
     parent_id          = "project-REPLACE-eu"
     subnet_id          = "vpcsubnet-REPLACE-eu"
@@ -66,6 +91,9 @@ clusters = {
     cluster_name       = "runai-dynamo-eu"
     gpu_nodes_platform = "gpu-h100-sxm"
     gpu_nodes_preset   = "1gpu-16vcpu-200gb"
+    regional_registry  = { name = "runai-workloads" }
+    loki               = { enabled = true, replication_factor = 3, values_file = "/secure/runai-loki-values.yaml" }
+    enable_filestore   = true
     gpu_node_group_overrides = [
       { platform = "gpu-l40s-a", preset = "1gpu-24vcpu-96gb", labels = { "runai.nebius/pool" = "serving" } },
       { labels = { "runai.nebius/pool" = "batch" }, preemptible = true },
@@ -75,7 +103,6 @@ clusters = {
       public_endpoint         = true
       tunnel_public_key_file  = "/secure/runai-eu-tunnel.pub"
       tunnel_private_key_file = "/secure/runai-eu-tunnel.pem"
-      control_plane_url       = "https://runai.example.com"
       cluster_uid             = "REPLACE_WITH_REGISTERED_EU_CLUSTER_UUID"
       bootstrap_token_file    = "/secure/runai-eu-bootstrap-token"
       values                  = <<-YAML
@@ -88,14 +115,12 @@ clusters = {
               serviceMonitor: {enabled: true}
       YAML
       serving = {
-        inference_domain = "*.models.eu.example.com"
-        spec             = <<-YAML
+        spec = <<-YAML
           version: "1.23.0"
-          high-availability: {replicas: 2}
           ingress:
             kourier: {enabled: true, service-type: ClusterIP}
           config:
-            domain: {models.eu.example.com: ""}
+            domain: {svc.cluster.local: ""}
             autoscaler: {enable-scale-to-zero: "true"}
             features:
               kubernetes.podspec-affinity: enabled
@@ -112,9 +137,10 @@ clusters = {
               multi-container-probing: enabled
               secure-pod-defaults: enabled
             network:
-              domainTemplate: '{{.Name}}-{{.Namespace}}.{{.Domain}}'
+              domainTemplate: '{{.Name}}.{{.Namespace}}.{{.Domain}}'
               ingress-class: kourier.ingress.networking.knative.dev
-              default-external-scheme: https
+              default-external-scheme: http
+              default-visibility: cluster-local
             observability:
               metrics-protocol: prometheus
               request-metrics-protocol: http/protobuf
@@ -128,6 +154,7 @@ clusters = {
     parent_id          = "project-REPLACE-eu2"
     subnet_id          = "vpcsubnet-REPLACE-eu2"
     region             = "eu-north2"
+    regional_registry  = { name = "runai-workloads" }
     cluster_name       = "runai-dynamo-eu2"
     gpu_nodes_platform = "gpu-h200-sxm"
     gpu_nodes_preset   = "1gpu-16vcpu-200gb"
@@ -140,7 +167,6 @@ clusters = {
       public_endpoint         = true
       tunnel_public_key_file  = "/secure/runai-eu2-tunnel.pub"
       tunnel_private_key_file = "/secure/runai-eu2-tunnel.pem"
-      control_plane_url       = "https://runai.example.com"
       cluster_uid             = "REPLACE_WITH_REGISTERED_EU2_CLUSTER_UUID"
       bootstrap_token_file    = "/secure/runai-eu2-bootstrap-token"
       values                  = <<-YAML
@@ -153,14 +179,12 @@ clusters = {
               serviceMonitor: {enabled: true}
       YAML
       serving = {
-        inference_domain = "*.models.eu2.example.com"
-        spec             = <<-YAML
+        spec = <<-YAML
           version: "1.23.0"
-          high-availability: {replicas: 2}
           ingress:
             kourier: {enabled: true, service-type: ClusterIP}
           config:
-            domain: {models.eu2.example.com: ""}
+            domain: {svc.cluster.local: ""}
             autoscaler: {enable-scale-to-zero: "true"}
             features:
               kubernetes.podspec-affinity: enabled
@@ -177,9 +201,10 @@ clusters = {
               multi-container-probing: enabled
               secure-pod-defaults: enabled
             network:
-              domainTemplate: '{{.Name}}-{{.Namespace}}.{{.Domain}}'
+              domainTemplate: '{{.Name}}.{{.Namespace}}.{{.Domain}}'
               ingress-class: kourier.ingress.networking.knative.dev
-              default-external-scheme: https
+              default-external-scheme: http
+              default-visibility: cluster-local
             observability:
               metrics-protocol: prometheus
               request-metrics-protocol: http/protobuf
@@ -189,75 +214,10 @@ clusters = {
     }
   }
 
-  eu-west1 = {
-    parent_id          = "project-REPLACE-west"
-    subnet_id          = "vpcsubnet-REPLACE-west"
-    region             = "eu-west1"
-    cluster_name       = "runai-dynamo-west"
-    gpu_nodes_platform = "gpu-h200-sxm"
-    gpu_nodes_preset   = "1gpu-16vcpu-200gb"
-    gpu_node_group_overrides = [
-      { labels = { "runai.nebius/pool" = "serving" } },
-      { labels = { "runai.nebius/pool" = "batch" }, preemptible = true },
-    ]
-    runai = {
-      role                    = "worker"
-      public_endpoint         = true
-      tunnel_public_key_file  = "/secure/runai-west-tunnel.pub"
-      tunnel_private_key_file = "/secure/runai-west-tunnel.pem"
-      control_plane_url       = "https://runai.example.com"
-      cluster_uid             = "REPLACE_WITH_REGISTERED_WEST_CLUSTER_UUID"
-      bootstrap_token_file    = "/secure/runai-west-bootstrap-token"
-      values                  = <<-YAML
-        clusterConfig:
-          global:
-            subdomainSupport: false
-            nvidiaDcgmExporter:
-              installedFromGpuOperator: false
-              namespace: dcgm-exporter
-              serviceMonitor: {enabled: true}
-      YAML
-      serving = {
-        inference_domain = "*.models.west.example.com"
-        spec             = <<-YAML
-          version: "1.23.0"
-          high-availability: {replicas: 2}
-          ingress:
-            kourier: {enabled: true, service-type: ClusterIP}
-          config:
-            domain: {models.west.example.com: ""}
-            autoscaler: {enable-scale-to-zero: "true"}
-            features:
-              kubernetes.podspec-affinity: enabled
-              kubernetes.podspec-init-containers: enabled
-              kubernetes.podspec-persistent-volume-claim: enabled
-              kubernetes.podspec-persistent-volume-write: enabled
-              kubernetes.podspec-schedulername: enabled
-              kubernetes.podspec-securitycontext: enabled
-              kubernetes.podspec-tolerations: enabled
-              kubernetes.podspec-volumes-emptydir: enabled
-              kubernetes.podspec-fieldref: enabled
-              kubernetes.podspec-nodeselector: enabled
-              multi-container: enabled
-              multi-container-probing: enabled
-              secure-pod-defaults: enabled
-            network:
-              domainTemplate: '{{.Name}}-{{.Namespace}}.{{.Domain}}'
-              ingress-class: kourier.ingress.networking.knative.dev
-              default-external-scheme: https
-            observability:
-              metrics-protocol: prometheus
-              request-metrics-protocol: http/protobuf
-              request-metrics-endpoint: http://prometheus-operated.runai.svc.cluster.local:9090/api/v1/otlp/v1/metrics
-        YAML
-      }
-    }
-  }
 }
 
 
-# Supply each region's platform_secrets for wildcard inference TLS,
-# as in the single-region worker profile. Values maps are replaced, not deep-merged.
+# Configure wildcard DNS/TLS only for workers that need public model endpoints.
 # Install shared optional add-ons through platform_releases, never model endpoints.
 # Customer onboarding, buckets, notebooks and model deployments belong to the
 # external application.
