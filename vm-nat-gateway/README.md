@@ -1,25 +1,50 @@
 # VM NAT gateway
 
-An isolated sandbox deployment, not a production HA service. Creates a new VPC,
-two NAT VMs with public IPs, a private client VM, a dedicated controller VM,
-and two pre-created route tables.
-Each table has a default route targeting one gateway's private IP allocation.
-Gateways use a separate subnet with direct egress. No Kubernetes or load balancer
-is involved. Existing project networks and routes are not modified.
+This folder contains a Terraform sandbox for testing outbound IPv4 access and
+active/passive NAT failover for standalone VMs on Nebius. It deploys an
+isolated VPC with one private test client, two NAT VMs with reserved public
+IPs, and a dedicated failover controller VM.
 
-The Nebius route API supports an allocation or the default egress gateway as a
-next hop. Its update API does not expose next-hop changes. Failover therefore
-switches the private subnet's route-table attachment, rather than rewriting a
-route. Terraform ignores subsequent attachment changes so it does not undo a
-controller decision.
+## Architecture
 
-```text
-Private client subnet --> route table A or B --> active NAT --> Internet
-Controller VM ---------> private SSH probes on client and both gateways
-Controller VM ---------> Nebius API: change client subnet's route table
+```mermaid
+flowchart LR
+    subgraph vpc["Isolated VPC"]
+        subgraph workers["Private client subnet"]
+            client["Test client VM"]
+        end
+        attachment["Subnet route table<br/>One attached at a time"]
+        tableA["Route table A<br/>Attached at deploy"]
+        tableB["Route table B"]
+        subgraph gateways["Gateway subnet with direct egress"]
+            natA["NAT A<br/>Reserved public IP"]
+            natB["NAT B<br/>Reserved public IP"]
+            controller["Failover controller VM"]
+        end
+        metadata["Platform metadata and DNS"]
+    end
+    internet["Internet"]
+    api["Nebius API"]
+
+    client --> attachment
+    client -->|"IPv4 link-local"| metadata
+    attachment --> tableA --> natA --> internet
+    attachment --> tableB --> natB --> internet
+    controller -.->|"Private SSH probes"| client
+    controller -.->|"Standby health check"| natA
+    controller -.->|"Standby health check"| natB
+    controller -.-> api
+    api -.->|"Switch subnet attachment"| attachment
 ```
 
-The controller and gateways have direct egress; only the client subnet uses NAT.
+The client subnet starts on table A. Once configured, the controller checks
+client egress and can switch the subnet between tables through the Nebius API.
+Terraform ignores later attachment changes so it preserves the controller's
+choice.
+
+Both tables exclude `169.254.0.0/16` so link-local metadata and DNS stay on
+the platform path. Both gateways also drop forwarded link-local traffic.
+Keep catch-all routes through a NAT gateway out of both NAT tables.
 
 Sources checked December 11, 2026:
 - https://docs.nebius.com/vpc/routing/custom-nat-gateway
@@ -28,11 +53,14 @@ Sources checked December 11, 2026:
 
 ## Which gateway should I use?
 
-Use the [Kubernetes NAT gateway](../modules/k8s-nat-gateway/README.md) when you
-want Kubernetes-managed gateways behind its internal load balancer. Use this
-example for standalone VMs with active/passive route-based failover. It requires
-neither Kubernetes nor a load balancer. Both gateway public IPs must be allowlisted
-by destinations; failover changes the source IP and can interrupt connections.
+- Use the [Nebius default egress gateway](https://docs.nebius.com/vpc/routing/overview#default-egress-gateway)
+  for standard outbound internet access.
+- Use the [Kubernetes NAT gateway](../modules/k8s-nat-gateway/README.md) for
+  Kubernetes-managed gateways behind an internal load balancer.
+- Use this experimental VM NAT example for standalone VMs that need
+  active/passive failover. Destinations must allowlist both reserved public IPs.
+  Failover changes the source IP and can interrupt connections. Operators own
+  patching and support.
 
 ## Deploy
 
@@ -99,12 +127,14 @@ resource version. An unknown route-table attachment is never overwritten.
 It verifies recovery through subsequent client probes, waits at least 60 seconds
 between switches, and does not automatically return to gateway A after recovery.
 
-## Run the controller without a laptop
+## Install the failover controller on a dedicated VM
 
 The controller sits on the direct-egress subnet. Its API and management paths
 stay available when either NAT gateway stops. Terraform creates the VM and IAM
-resources; the following bootstrap installs the service. Run local commands
-from this directory. Replace uppercase values with the deployment's actual IDs.
+resources; the following bootstrap installs the service. Use your laptop for
+initial setup. Once enabled, the systemd service can fail over after you
+disconnect. Run local commands from this directory. Replace uppercase values
+with the deployment's actual IDs.
 Verify and enroll the controller's host key before the first SSH/SCP command.
 
 ```sh
@@ -183,8 +213,8 @@ probe timeouts and API latency add to detection and recovery time.
 - Existing connections may break at failover. There is no conntrack replication.
 - Each gateway has a reserved public allocation. Both public IPs must be
   allowlisted. The allocations are managed separately from the VMs.
-- Failover changes the whole subnet's route table. A production extension must
-  keep all non-default routes identical in both tables.
+- Failover changes the whole subnet's route table. Keep additional non-NAT
+  routes identical in both tables. Each table's NAT routes use its own gateway.
 - This prototype handles IPv4 only. Local NAT setup runs at boot; the controller
   handles runtime forwarding failure by switching gateways, not repairing them.
 
@@ -193,11 +223,13 @@ probe timeouts and API latency add to detection and recovery time.
 ```sh
 python3 -m unittest discover -s tests -v
 terraform validate
+terraform test
 ```
 
-Local tests cover route ownership, optimistic concurrency, management-path
-failure, and detection of failed HTTPS egress. See `TEST-RESULTS.md` for sandbox
-validation results and remaining coverage gaps.
+With each gateway active, verify that the private client receives its own
+metadata ID, DNS resolves, and HTTPS uses the active gateway's reserved IP.
+Check that no client metadata traffic reaches either gateway. See
+[TEST-RESULTS.md](TEST-RESULTS.md) for the sandbox results.
 
 In the disposable lab, first establish TCP and UDP baselines from the private
 client. Disable forwarding on the active gateway, then test a stopped gateway.

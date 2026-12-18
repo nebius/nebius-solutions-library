@@ -37,6 +37,33 @@ locals {
     ssh_authorized_keys = [trimspace(file(pathexpand(var.ssh_public_key_path)))]
   }]
   worker_cidrs = flatten([for pool in nebius_vpc_v1_subnet.workers.status.ipv4_private_pools : pool.cidrs])
+
+  # Nebius custom routes have no next hop for local metadata or DNS.
+  # Use 16 CIDRs to cover IPv4 outside 169.254.0.0/16 and leave link-local traffic on its native path.
+  nat_destination_cidrs = toset([
+    "0.0.0.0/1",
+    "128.0.0.0/3",
+    "160.0.0.0/5",
+    "168.0.0.0/8",
+    "169.0.0.0/9",
+    "169.128.0.0/10",
+    "169.192.0.0/11",
+    "169.224.0.0/12",
+    "169.240.0.0/13",
+    "169.248.0.0/14",
+    "169.252.0.0/15",
+    "169.255.0.0/16",
+    "170.0.0.0/7",
+    "172.0.0.0/6",
+    "176.0.0.0/4",
+    "192.0.0.0/2",
+  ])
+  nat_routes = merge([
+    for gateway in local.gateways : {
+      for cidr in local.nat_destination_cidrs :
+      "${gateway}:${cidr}" => { gateway = gateway, cidr = cidr }
+    }
+  ]...)
 }
 
 resource "nebius_vpc_v1_network" "lab" {
@@ -82,11 +109,11 @@ resource "nebius_vpc_v1_allocation" "public" {
   ipv4_public = { subnet_id = nebius_vpc_v1_subnet.gateways.id, cidr = "/32" }
 }
 resource "nebius_vpc_v1_route" "via" {
-  for_each    = local.gateways
-  parent_id   = nebius_vpc_v1_route_table.via[each.key].id
-  name        = "internet"
-  destination = { cidr = "0.0.0.0/0" }
-  next_hop    = { allocation = { id = nebius_vpc_v1_allocation.gateway[each.key].id } }
+  for_each    = local.nat_routes
+  parent_id   = nebius_vpc_v1_route_table.via[each.value.gateway].id
+  name        = "internet-${replace(each.value.cidr, "/", "-")}"
+  destination = { cidr = each.value.cidr }
+  next_hop    = { allocation = { id = nebius_vpc_v1_allocation.gateway[each.value.gateway].id } }
 }
 resource "nebius_vpc_v1_subnet" "workers" {
   parent_id          = var.project_id

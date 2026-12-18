@@ -28,6 +28,13 @@ benchmark or production availability certification.
 - A restarted with the same reserved public IP; SSH, `vm-nat.service` and
   `net.ipv4.ip_forward=1` were verified after guest boot completed.
 - Terraform validation and eight controller unit tests pass.
+- Terraform destroy was verified with B active. All 56
+  lab resources were removed, leaving empty state. Nebius confirmed removal of
+  the controller IAM key, all three reserved public IPs, and all three route
+  tables.
+- Link-local metadata isolation was verified
+  with A and B active in turn. The client received its own instance ID, and
+  neither gateway saw metadata packets. DNS and HTTPS passed on both paths.
 
 ## Dedicated controller validation
 

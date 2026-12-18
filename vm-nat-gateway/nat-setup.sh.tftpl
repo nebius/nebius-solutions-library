@@ -8,6 +8,9 @@ iptables -w -t nat -N VM_NAT 2>/dev/null || true
 iptables -w -t nat -F VM_NAT
 iptables -w -N VM_NAT_FORWARD 2>/dev/null || true
 iptables -w -F VM_NAT_FORWARD
+# Link-local traffic must never transit a gateway. Leave its local services alone.
+iptables -w -A VM_NAT_FORWARD -d 169.254.0.0/16 -j DROP
+iptables -w -A VM_NAT_FORWARD -s 169.254.0.0/16 -j DROP
 for cidr in ${worker_cidrs}; do
   iptables -w -t nat -A VM_NAT -s "$cidr" -o "$iface" -j MASQUERADE
   iptables -w -A VM_NAT_FORWARD -s "$cidr" -m conntrack --ctstate NEW,ESTABLISHED,RELATED -j ACCEPT
