@@ -9,32 +9,16 @@ IPs, and a dedicated failover controller VM.
 
 ```mermaid
 flowchart LR
-    subgraph vpc["Isolated VPC"]
-        subgraph workers["Private client subnet"]
-            client["Test client VM"]
-        end
-        attachment["Subnet route table<br/>One attached at a time"]
-        tableA["Route table A<br/>Attached at deploy"]
-        tableB["Route table B"]
-        subgraph gateways["Gateway subnet with direct egress"]
-            natA["NAT A<br/>Reserved public IP"]
-            natB["NAT B<br/>Reserved public IP"]
-            controller["Failover controller VM"]
-        end
-        metadata["Platform metadata and DNS"]
+    subgraph workers["Private client subnet"]
+        client["Test client VM"]
     end
-    internet["Internet"]
-    api["Nebius API"]
-
-    client --> attachment
-    client -->|"IPv4 link-local"| metadata
-    attachment --> tableA --> natA --> internet
-    attachment --> tableB --> natB --> internet
-    controller -.->|"Private SSH probes"| client
-    controller -.->|"Standby health check"| natA
-    controller -.->|"Standby health check"| natB
-    controller -.-> api
-    api -.->|"Switch subnet attachment"| attachment
+    subgraph gateways["Gateway subnet"]
+        natA["NAT gateway A VM"]
+        natB["NAT gateway B VM"]
+        controller["Failover controller VM"]
+    end
+    client -->|"Initial path"| natA
+    client -.->|"Failover path"| natB
 ```
 
 The client subnet starts on table A. Once configured, the controller checks
