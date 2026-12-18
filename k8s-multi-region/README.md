@@ -93,6 +93,13 @@ Operator and OpenCost disabled during this stage. Register each worker's
 token file. Verify Connected and enable the chosen worker extensions. Set
 `enable_dynamo` or `enable_nim_operator` to `false` to opt out independently.
 
+To share a regular GPU pool with Slurm, enable the commented `slinky` block and
+`enable_slinky` flag on a connected worker with an existing Run:ai project.
+Pin a regional source that includes [Slinky](../modules/slinky/README.md).
+Each enabled region has its own Slurm queue. Workers are non-preemptible by
+default. Reserve room for inference when choosing the worker count or the
+optional KEDA maximum. Leave these settings out of the fleet defaults.
+
 The profile enables MK8s audit and Nebius Observability. Copy
 [`runai-loki-values.yaml`](../k8s-training/runai-loki-values.yaml) to the supplied
 absolute path for the monitoring worker. The profile creates a registry per

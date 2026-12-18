@@ -94,6 +94,14 @@ clusters = {
     regional_registry  = { name = "runai-workloads" }
     loki               = { enabled = true, replication_factor = 3, values_file = "/secure/runai-loki-values.yaml" }
     enable_filestore   = true
+    # Optional after registration. Share the regular serving pool with Slurm.
+    # enable_slinky = true
+    # slinky = {
+    #   project_namespace = "runai-hpc"
+    #   node_selector     = { "runai.nebius/pool" = "serving" }
+    #   workers           = 1
+    #   gpus_per_worker   = 1
+    # }
     gpu_node_group_overrides = [
       { platform = "gpu-l40s-a", preset = "1gpu-24vcpu-96gb", labels = { "runai.nebius/pool" = "serving" } },
       { labels = { "runai.nebius/pool" = "batch" }, preemptible = true },
