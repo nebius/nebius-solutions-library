@@ -428,12 +428,11 @@ jobs:
 
         groups=$(owned_ids metadata.name "${agent}s" iam group)
         for group in $groups; do
-          for resource in access-permit group-membership; do
-            nebius --format json iam "$resource" list --parent-id "$group" --all |
-              jq -r '(.items // [])[].metadata.id' | delete_ids iam "$resource"
-          done
+          nebius --format json iam access-permit list --parent-id "$group" --all |
+            jq -r '(.items // [])[].metadata.id' | delete_ids iam access-permit
         done
         owned_ids metadata.name "$agent" iam auth-public-key | delete_ids iam auth-public-key
+        # Deleting the service account also removes its group memberships.
         owned_ids metadata.name "$agent" iam service-account | delete_ids iam service-account
         for group in $groups; do nebius iam group delete --id "$group"; done
         owned_ids spec.title "$cluster Grafana" tunnel | delete_ids tunnel
