@@ -13,6 +13,17 @@ variable "subnet_id" {
   type        = string
 }
 
+variable "name_prefix" {
+  description = "Prefix for the names of the instances, boot disks and service account. Set a unique value to deploy more than one relay set in the same project."
+  type        = string
+  default     = "tailscale-peer-relay"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,23}$", var.name_prefix))
+    error_message = "name_prefix must start with a lowercase letter, contain only lowercase letters, digits and dashes, and be at most 24 characters long."
+  }
+}
+
 # SSH access
 variable "ssh_user_name" {
   description = "SSH username."
@@ -32,17 +43,41 @@ variable "ssh_public_key" {
     error_message = "SSH Public Key must be set by `key` or file `path` ${var.ssh_public_key.path}"
   }
 }
-# Access By IP
-variable "public_ip_allocation_id" {
-  description = "Id of a manually created public_ip_allocation."
+
+variable "ssh_private_key_path" {
+  description = "Optional private SSH key path used by Terraform test_mode remote checks."
   type        = string
   default     = null
 }
+
+variable "nebius_cli_install_url" {
+  description = "Nebius CLI installer URL used by the relay cloud-init."
+  type        = string
+  default     = "https://artifacts.nebius.cloud/cli/install.sh"
+
+  validation {
+    condition     = can(regex("^https://[^'[:space:]]+$", var.nebius_cli_install_url))
+    error_message = "nebius_cli_install_url must be an HTTPS URL without whitespace or shell quotes."
+  }
+}
+
+variable "nebius_api_endpoint" {
+  description = "Nebius API endpoint used by the CLI profile created on the relay instances."
+  type        = string
+  default     = "api.nebius.cloud"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9.-]+(:[0-9]+)?$", var.nebius_api_endpoint))
+    error_message = "nebius_api_endpoint must be a hostname with an optional port."
+  }
+}
+
 variable "tailscale" {
   type = object({
     auth_mysterybox_secret_id = string
     relay_server_port         = optional(number, 40000)
     instance_count            = optional(number, 1)
+    instance_platform         = optional(string, "cpu-d3")
     instance_preset           = optional(string, "4vcpu-16gb")
     version                   = string
   })

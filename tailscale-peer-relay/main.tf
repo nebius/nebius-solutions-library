@@ -1,7 +1,7 @@
 resource "nebius_compute_v1_instance" "tailscale_peer_relay_instance" {
   count     = var.tailscale.instance_count
   parent_id = var.parent_id
-  name      = "tailscale-peer-relay-${count.index}"
+  name      = "${var.name_prefix}-${count.index}"
 
   boot_disk = {
     attach_mode   = "READ_WRITE"
@@ -18,7 +18,7 @@ resource "nebius_compute_v1_instance" "tailscale_peer_relay_instance" {
   ]
 
   resources = {
-    platform = "cpu-d3"
+    platform = var.tailscale.instance_platform
     preset   = var.tailscale.instance_preset
   }
 
@@ -28,6 +28,8 @@ resource "nebius_compute_v1_instance" "tailscale_peer_relay_instance" {
     ssh_user_name               = var.ssh_user_name
     ssh_public_key              = local.ssh_public_key
     parent_id                   = var.parent_id
+    cli_install_url             = var.nebius_cli_install_url
+    api_endpoint                = var.nebius_api_endpoint
     tailscale_version           = var.tailscale.version
     tailscale_relay_server_port = var.tailscale.relay_server_port
     mysterybox_secret_id        = var.tailscale.auth_mysterybox_secret_id

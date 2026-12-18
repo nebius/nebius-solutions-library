@@ -28,7 +28,7 @@ export NEBIUS_IAM_TOKEN=$(nebius iam get-access-token)
 NEBIUS_VPC_SUBNET_ID=$(nebius vpc subnet list \
   --parent-id "${NEBIUS_PROJECT_ID}" \
   --format json \
-  | jq -r '.items[1].metadata.id')
+  | jq -r '.items[0].metadata.id')
 export NEBIUS_VPC_SUBNET_ID
 
 # Object Storage Bucket
@@ -95,8 +95,11 @@ MYSTERYBOX_PAYLOAD_VIEWER_GROUP=$(nebius iam group get-by-name \
   | jq -r '.metadata.id')
 if [ -z "${MYSTERYBOX_PAYLOAD_VIEWER_GROUP}" ]; then
   export MYSTERYBOX_PAYLOAD_VIEWER_GROUP=$(nebius iam group create \
-   --parent-id "${NEBIUS_TENANT_ID}" \
-   --name mysterybox-payload-viewer)
+    --parent-id "${NEBIUS_TENANT_ID}" \
+    --name mysterybox-payload-viewer \
+    --format json \
+    | jq -r '.metadata.id')
+  echo "Created group mysterybox-payload-viewer: ${MYSTERYBOX_PAYLOAD_VIEWER_GROUP}"
 else
    export MYSTERYBOX_PAYLOAD_VIEWER_GROUP
 fi
@@ -171,9 +174,7 @@ terraform {
 EOF
 
 # Terraform variables
-export TF_VAR_iam_token="${NEBIUS_IAM_TOKEN}"
 export TF_VAR_parent_id="${NEBIUS_PROJECT_ID}"
-export TF_VAR_region="${NEBIUS_REGION}"
 export TF_VAR_subnet_id="${NEBIUS_VPC_SUBNET_ID}"
 export TF_VAR_tenant_id="${NEBIUS_TENANT_ID}"
 
