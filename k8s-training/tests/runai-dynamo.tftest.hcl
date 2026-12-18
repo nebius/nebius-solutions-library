@@ -149,7 +149,11 @@ run "native_runai_driver_ownership" {
       bootstrap_token_file = "provider.tf"
     }
   }
-  plan_options { target = [module.gpu-operator, module.device-plugin, module.runai, nebius_mk8s_v1_node_group.gpu] }
+  plan_options { target = [module.gpu-operator, module.device-plugin, module.runai, module.slinky, nebius_mk8s_v1_node_group.gpu] }
+  assert {
+    condition     = length(module.slinky) == 0
+    error_message = "Slurm must be opt-in even on a registered worker."
+  }
   assert {
     condition     = local.use_driverfull_gpu && length(module.gpu-operator) == 0 && length(module.device-plugin) == 1 && alltrue([for pool in nebius_mk8s_v1_node_group.gpu : pool.template.gpu_settings.drivers_preset == "cuda13.0"])
     error_message = "Native Run:ai workers must retain Nebius GPU ownership and the existing Marketplace discovery package, without GPU Operator."
@@ -406,4 +410,103 @@ run "reject_mixed_spot_skus_with_one_cap" {
   }
   plan_options { target = [nebius_mk8s_v1_node_group.gpu] }
   expect_failures = [terraform_data.gpu_spot_pricing_validation]
+}
+
+run "slinky_requires_registered_worker" {
+  command = plan
+  variables {
+    enable_slinky = true
+    slinky        = { project_namespace = "runai-hpc", node_selector = { "runai.nebius/pool" = "serving" } }
+  }
+  plan_options { target = [module.slinky] }
+  expect_failures = [var.enable_slinky]
+}
+
+run "slinky_registered_worker" {
+  command = plan
+  variables {
+    gpu_nodes_driverfull_image = true
+    enable_slinky              = true
+    slinky = {
+      project_namespace = "runai-hpc"
+      node_selector     = { "runai.nebius/pool" = "serving" }
+      workers           = 0
+      autoscaling       = { max_workers = 1, prometheus_url = "http://prometheus-operated.runai.svc.cluster.local:9090" }
+    }
+    enable_runai = true
+    runai = {
+      role                 = "worker"
+      domain               = "worker.example.com"
+      control_plane_url    = "https://runai.example.com"
+      cluster_uid          = "test-cluster"
+      bootstrap_token_file = "provider.tf"
+    }
+  }
+  plan_options { target = [module.slinky] }
+  assert {
+    condition     = length(module.slinky) == 1
+    error_message = "A registered worker must accept the optional Slurm installation without Dynamo."
+  }
+}
+
+run "slinky_gpu_workers" {
+  command = plan
+  module { source = "../modules/slinky" }
+  variables {
+    config = { project_namespace = "runai-hpc", node_selector = { "runai.nebius/pool" = "serving" } }
+  }
+  assert {
+    condition = (
+      helm_release.slurm.namespace == "runai-hpc" &&
+      yamldecode(one(helm_release.operator.values)).operator.namespaces == "runai-hpc" &&
+      yamldecode(one(helm_release.slurm.values)).configFiles["gres.conf"] == "AutoDetect=nvidia" &&
+      yamldecode(one(helm_release.slurm.values)).controller.extraConf == "GresTypes=gpu" &&
+      yamldecode(one(helm_release.slurm.values)).nodesets.compute.podSpec.nodeSelector["runai.nebius/pool"] == "serving" &&
+      yamldecode(one(helm_release.slurm.values)).nodesets.compute.replicas == 1 &&
+      yamldecode(one(helm_release.slurm.values)).nodesets.compute.extraConf == "Gres=gpu:1" &&
+      yamldecode(one(helm_release.slurm.values)).nodesets.compute.slurmd.resources.limits["nvidia.com/gpu"] == 1 &&
+      yamldecode(one(helm_release.slurm.values)).nodesets.compute.metadata.labels["kai.scheduler/preemptibility"] == "non-preemptible" &&
+      yamldecode(one(helm_release.slurm.values)).nodesets.compute.workloadDisruptionProtection &&
+      length(yamldecode(one(helm_release.slurm.values)).extraObjects) == 0
+    )
+    error_message = "The default must request one non-preemptible GPU worker, protect active jobs and require no autoscaler."
+  }
+}
+
+run "slinky_elastic_cpu" {
+  command = plan
+  module { source = "../modules/slinky" }
+  variables {
+    config = {
+      project_namespace = "slurm"
+      node_selector     = { "kubernetes.io/os" = "linux" }
+      gpus_per_worker   = 0
+      workers           = 0
+      autoscaling       = { max_workers = 2, prometheus_url = "http://prometheus-operated.monitoring.svc.cluster.local:9090" }
+    }
+  }
+  assert {
+    condition = (
+      length(yamldecode(one(helm_release.slurm.values)).nodesets.compute.slurmd.resources) == 0 &&
+      yamldecode(one(helm_release.slurm.values)).controller.metrics.serviceMonitor.enabled &&
+      one(yamldecode(one(helm_release.slurm.values)).extraObjects).spec.minReplicaCount == 0 &&
+      one(yamldecode(one(helm_release.slurm.values)).extraObjects).spec.maxReplicaCount == 2 &&
+      one(yamldecode(one(helm_release.slurm.values)).extraObjects).spec.scaleTargetRef.name == "slurm-worker-compute"
+    )
+    error_message = "CPU-only workers must support bounded scaling from zero via the Slurm controller metrics."
+  }
+}
+
+run "slinky_rejects_inverted_limits" {
+  command = plan
+  module { source = "../modules/slinky" }
+  variables {
+    config = {
+      project_namespace = "runai-hpc"
+      node_selector     = { "runai.nebius/pool" = "serving" }
+      workers           = 2
+      autoscaling       = { max_workers = 1, prometheus_url = "http://prometheus.monitoring.svc:9090" }
+    }
+  }
+  expect_failures = [var.config]
 }

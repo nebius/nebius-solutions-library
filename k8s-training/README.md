@@ -6,6 +6,8 @@ New integrations are disabled by default:
 
 - `enable_runai`: a Marketplace control plane or standard NVIDIA worker, with
   native PostgreSQL/Tunnel resources, Marketplace prerequisites and optional Knative.
+- `enable_slinky` adds [Slurm workers](../modules/slinky/README.md) to an existing
+  Run:ai project, with optional queue-based scaling on a shared GPU pool.
 - `enable_dynamo`: Marketplace Dynamo/Grove, reusing Run:ai's KAI on workers.
 - `enable_nim_operator`, `enable_mpi_operator`, `enable_opencost`: native NIM
   Operator, stock Kubeflow MPI Operator and OpenCost.

@@ -828,6 +828,25 @@ variable "runai" {
   type        = any
   default     = null
 }
+
+variable "enable_slinky" {
+  description = "Install Slinky Slurm on a registered Run:ai worker."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.enable_slinky || (local.runai_registered && var.slinky != null)
+    error_message = "Enable Slinky only after Run:ai worker registration and configure slinky.project_namespace and slinky.node_selector."
+  }
+}
+
+variable "slinky" {
+  description = "Slurm worker and optional KEDA settings. See modules/slinky."
+  type        = any
+  default     = null
+}
+
 variable "enable_dynamo" {
   type     = bool
   default  = false

@@ -116,6 +116,13 @@ module "runai" {
   depends_on             = [module.network-operator, module.gpu-operator, module.gpu-operator-custom, kubernetes_namespace_v1.platform, kubernetes_secret_v1.platform]
 }
 
+module "slinky" {
+  count      = var.enable_slinky ? 1 : 0
+  source     = "../modules/slinky"
+  config     = var.slinky
+  depends_on = [module.runai]
+}
+
 module "dynamo" {
   count      = var.enable_dynamo ? 1 : 0
   source     = "../modules/dynamo"
