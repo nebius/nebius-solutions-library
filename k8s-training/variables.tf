@@ -557,6 +557,17 @@ variable "kuberay_serve_config_v2" {
   default     = null
 }
 
+variable "kueue" {
+  description = "Optional Kueue installation for GPU queues."
+  type = object({
+    enabled       = optional(bool, false)
+    chart_version = optional(string)
+    namespace     = optional(string)
+    helm_values   = optional(list(string), [])
+  })
+  default = {}
+}
+
 variable "mig_strategy" {
   description = "MIG strategy for GPU operator"
   type        = string

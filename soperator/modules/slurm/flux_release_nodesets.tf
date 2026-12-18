@@ -6,6 +6,8 @@ locals {
     namespace        = "soperator"
     release_name     = "soperator-nodesets"
     cluster_name     = var.name
+    ubuntu_version   = var.ubuntu_version
+    cuda_version     = var.cuda_version
     apparmor_profile = local.apparmor_profile
     slurm_node_extra = local.slurm_node_extra
 

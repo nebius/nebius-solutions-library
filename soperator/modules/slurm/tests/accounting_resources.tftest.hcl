@@ -5,7 +5,7 @@ mock_provider "local" {}
 variables {
   name                       = "accounting-resources-test"
   cluster_name               = "accounting-resources-test"
-  operator_version           = "5.1.0"
+  operator_version           = "6.0.0"
   iam_tenant_id              = "tenant-test"
   iam_project_id             = "project-test"
   k8s_cluster_context        = "test-context"
@@ -278,6 +278,20 @@ run "reject_legacy_5_0_chart" {
 
   variables {
     operator_version = "5.0.12"
+  }
+
+  plan_options {
+    target = [helm_release.soperator_fluxcd_cm]
+  }
+
+  expect_failures = [var.operator_version]
+}
+
+run "reject_legacy_5_1_chart" {
+  command = plan
+
+  variables {
+    operator_version = "5.1.0"
   }
 
   plan_options {
