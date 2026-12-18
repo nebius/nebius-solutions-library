@@ -16,7 +16,32 @@ locals {
   grafana_previous_access_token_metadata_path = "${path.root}/grafana_access_token.previous.metadata.json"
 }
 
-# Static access key for the existing k8s_node_group_sa service account
+resource "nebius_iam_v1_service_account" "grafana" {
+  count     = var.o11y.grafana.enabled && var.k8s_node_group_sa_enabled ? 1 : 0
+  parent_id = var.parent_id
+  name      = "grafana-${var.cluster_id}"
+}
+
+resource "nebius_iam_v1_group" "grafana" {
+  count     = var.o11y.grafana.enabled && var.k8s_node_group_sa_enabled ? 1 : 0
+  parent_id = var.parent_id
+  name      = "grafana-${var.cluster_id}"
+}
+
+resource "nebius_iam_v1_access_permit" "grafana" {
+  count       = var.o11y.grafana.enabled && var.k8s_node_group_sa_enabled ? 1 : 0
+  parent_id   = nebius_iam_v1_group.grafana[0].id
+  resource_id = var.parent_id
+  role        = "viewer"
+}
+
+resource "nebius_iam_v1_group_membership" "grafana" {
+  count     = var.o11y.grafana.enabled && var.k8s_node_group_sa_enabled ? 1 : 0
+  parent_id = nebius_iam_v1_group.grafana[0].id
+  member_id = nebius_iam_v1_service_account.grafana[0].id
+}
+
+# Grafana receives an Observability-only token from its own identity, never the node identity.
 resource "nebius_iam_v2_access_key" "grafana_key" {
   count       = var.o11y.grafana.enabled && var.k8s_node_group_sa_enabled ? 1 : 0
   parent_id   = var.parent_id
@@ -24,13 +49,15 @@ resource "nebius_iam_v2_access_key" "grafana_key" {
   description = "Access key for Grafana module"
   account = {
     service_account = {
-      id = var.k8s_node_group_sa_id
+      id = nebius_iam_v1_service_account.grafana[0].id
     }
   }
 }
 
 # Generate access token from static key
 resource "terraform_data" "grafana_access_token" {
+  depends_on = [nebius_iam_v1_access_permit.grafana, nebius_iam_v1_group_membership.grafana]
+
   count = local.grafana_access_token_enabled ? 1 : 0
 
   # Expose the paths as an apply-time output. The ephemeral reader below uses
@@ -46,7 +73,7 @@ resource "terraform_data" "grafana_access_token" {
   # stable dependency map here prevents normal applies from rotating the key.
   triggers_replace = {
     access_key_id      = nebius_iam_v2_access_key.grafana_key[0].id
-    service_account_id = var.k8s_node_group_sa_id
+    service_account_id = nebius_iam_v1_service_account.grafana[0].id
   }
 
   lifecycle {
