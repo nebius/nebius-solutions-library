@@ -19,7 +19,10 @@ iam_merge_request_url = ""
 
 # Soperator version.
 # Don't change the default value without a reason.
-slurm_operator_version = "4.1.13"
+slurm_operator_version = "6.0.0"
+
+# Soperator images default to Ubuntu 24.04. Uncomment to use Ubuntu 26.04 on a CPU-only cluster with an empty jail.
+# ubuntu_version = "26.04"
 
 # Whether the Soperator version is stable or not.
 # Used for selecting the container registry for pulling Helm charts and container images.
@@ -78,13 +81,11 @@ filesystem_jail_submounts = [{
 # This is a non-parallel shared filesystem and it can't be used for storing datasets or checkpoints.
 # It can be used only storing code, configs, container images, and so on.
 #
-# WARNING: Unix NFS doesn't work on huge clusters (> 1000 nodes) and can't be used there. When it's
+# WARNING: Unix NFS doesn't work on huge clusters (> 500 nodes) and can't be used there. When it's
 # disabled, the content of the "/home" directory is stored on jail.
 nfs_in_k8s = {
   enabled = true
   spec = {
-    version         = "1.2.2"
-    use_stable_repo = true
     size_gibibytes  = 3720
     disk_type       = "NETWORK_SSD_IO_M3"
     filesystem_type = "ext4"
@@ -175,9 +176,10 @@ slurm_nodeset_workers = [
     #------------------------------------------------#
     ephemeral_nodes                = true  # If enabled, users can suspend and resume workers using Slurm commands.
     auto_resume                    = false # Whether to automatically resume workers when there are jobs in the queue.
+    auto_suspend_seconds           = null  # Ephemeral nodes only. Idle seconds before Slurm suspends a worker. 0 suspends immediately; null uses the partition/global SuspendTime.
     initial_number_ephemeral_nodes = 1     # How many ephemeral nodes should be running when the cluster is created.
     autoscaling = {
-      enabled  = true # If enabled, ephemeral node suspend/resume will lead to VM deletion/creation.
+      enabled  = true # If enabled, ephemeral node suspend/resume will lead to VM deletion/creation. Not supported for GB300.
       min_size = 0    # Minimum NodeGroup size. If null, min_size=max_size (no scale-down).
     }
 
@@ -268,7 +270,9 @@ slurm_nodeset_workers = [
 # You must not remove the "hidden" partition.
 # There must be exactly one partition with Default=YES.
 #
-# NOTE: Automatic suspention of ephemeral nodes can be enabled per partition, by using "SuspendTime=<sec>" setting.
+# NOTE: Automatic suspension of ephemeral nodes is configured per worker nodeset with auto_suspend_seconds in
+# slurm_nodeset_workers. A partition-level "SuspendTime=<sec>" in config still applies to nodes whose nodeset leaves
+# auto_suspend_seconds unset; a nodeset value takes precedence over it.
 #
 # Available Slurm partition settings: https://slurm.schedmd.com/slurm.conf.html#SECTION_PARTITION-CONFIGURATION
 slurm_nodesets_partitions = [
@@ -304,6 +308,13 @@ slurm_nodesets_partitions = [
 # size controls pod replicas; login VMs scale independently between 1 and 100.
 slurm_nodeset_login = {
   size = 2
+  # Pod bounds override size when enabled; the CPU target is relative to SSHD CPU requests.
+  # autoscaling = {
+  #   enabled                           = false
+  #   min_size                          = 1
+  #   max_size                          = 10
+  #   target_cpu_utilization_percentage = 70
+  # }
   # resource omitted -> cpu-g1/32vcpu-192gb with GB300 workers, cpu-d3/16vcpu-64gb otherwise.
   # Preset names differ per platform, so set platform and preset together, e.g.:
   # resource = { platform = "cpu-d3", preset = "32vcpu-128gb" }
@@ -321,6 +332,27 @@ slurm_login_ssh_root_public_keys = [
 
 # Whether to create public IP for login load balancer.
 slurm_login_public_ip = true
+
+# Enabling a per-login image-storage disk also enables Docker on login nodes.
+slurm_login_image_disk = {
+  enabled = false
+  # spec = {
+  #   size_gibibytes  = 930 # Must be divisible by 93.
+  #   filesystem_type = "ext4"
+  #   disk_type       = "NETWORK_SSD_IO_M3" # Or "NETWORK_SSD_NON_REPLICATED".
+  # }
+}
+
+# Per-user cgroup isolation for SSH sessions. Required when login Docker is enabled.
+slurm_login_user_isolation_enabled = true
+
+# When enabled, users can only SSH to worker nodes where they have running Slurm jobs.
+# Exempt users and groups can connect without a job.
+pam_slurm_adopt = {
+  enabled       = false
+  exempt_users  = []
+  exempt_groups = []
+}
 
 # Whether to enable Tailscale VPN.
 tailscale_enabled = false
@@ -368,9 +400,10 @@ soperator_notifier = {
   # slack_webhook_url = "https://hooks.slack.com/services/X/Y/Z"
 }
 
-# Whether to enable NCCL Inspector.
+# Whether to enable NCCL Inspector: the SPANK plugin and the collector shipping its metrics.
+# A job is profiled only when it sets NCCL_INSPECTOR_ENABLE=1.
 nccl_inspector_profiling = {
-  enabled = false
+  enabled = true
   # dump_dir = "/opt/soperator-outputs/shared/nccl_profiles"
   # verbose  = false
 }
@@ -484,9 +517,10 @@ slurm_topology_block_size = 18
 # Whether Mk8s nodes should be created with preinstalled GPU drivers (a.k.a. "driverfull" mode).
 use_preinstalled_gpu_drivers = true
 
-# Per-platform CUDA version overrides. Example: { gpu-h100-sxm = "12.8.5", gpu-b300-sxm = "13.0.3" }
+# Set only platforms that need a CUDA override. Omitted platforms use their pinned default for the selected Ubuntu release.
+# All GPU worker platforms in one cluster must resolve to the same CUDA version for the shared jail.
 #---
-#platform_cuda_versions = {}
+# platform_cuda_versions = { gpu-h100-sxm = "13.0.3" }
 
 # Per-platform GPU driver preset overrides. Example: { gpu-h100-sxm = "cuda12.8", gpu-b300-sxm = "cuda13.0" }
 #---
@@ -513,6 +547,9 @@ slurm_worker_sshd_config_map_ref_name = ""
 
 # Whether to enable telemetry.
 telemetry_enabled = true
+
+# Install the Prometheus Operator CRDs when telemetry is enabled.
+prometheus_crds_enabled = true
 
 # Whether to install soperator's dcgm-exporter chart.
 # Can be disabled on driverless setups since the GPU operator comes with its own DCGM exporter.
@@ -554,7 +591,7 @@ allow_o11y_region_migration = false
 k8s_version = "1.36"
 
 # Mk8s node infra version to pin in Mk8s nodegroups.
-node_group_version = "78"
+node_group_version = "82"
 
 # Whether to add public IP address for each K8s node.
 k8s_cluster_node_ssh_access_public_ip = false

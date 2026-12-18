@@ -3,7 +3,7 @@ module "weka" {
 
   source = "../../modules/weka"
 
-  iam_project_id   = data.nebius_iam_v1_project.this.id
+  iam_project_id   = data.nebius_iam_v2_project.this.id
   k8s_cluster_name = local.k8s_cluster_name
 
   fs = [{

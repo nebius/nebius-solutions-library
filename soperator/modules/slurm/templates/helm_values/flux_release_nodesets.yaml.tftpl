@@ -7,8 +7,16 @@ nodesets:
   namespace: ${namespace}
   releaseName: ${release_name}
 
-  overrideValues: %{ if length(nodesets) == 0 ~}{}
+  values: %{ if length(nodesets) == 0 && ubuntu_version == null && cuda_version == null ~}{}
   %{~ else }
+    %{~ if ubuntu_version != null ~}
+    ubuntuVersion: ${jsonencode(ubuntu_version)}
+    %{~ endif ~}
+    %{~ if cuda_version != null ~}
+    cudaVersion: ${jsonencode(cuda_version)}
+    %{~ endif ~}
+    %{~ if length(nodesets) > 0 ~}
+    clusterName: ${jsonencode(cluster_name)}
     nodesets:
       %{~ for i, nodeset in nodesets ~}
       - name: ${nodeset.name}
@@ -26,7 +34,7 @@ nodesets:
           %{~ endfor ~}
         %{~ endif ~}
         annotations:
-          slurm.nebius.ai/parental-cluster-ref: soperator
+          slurm.nebius.ai/parental-cluster-ref: ${jsonencode(cluster_name)}
 
         replicas: ${nodeset.replicas}
         maxUnavailable: ${nodeset.max_unavailable}
@@ -52,6 +60,9 @@ nodesets:
 
         nodeConfig:
           autoResume: ${nodeset.auto_resume}
+          %{~ if nodeset.auto_suspend_seconds != null ~}
+          autoSuspendSeconds: ${nodeset.auto_suspend_seconds}
+          %{~ endif ~}
           %{~ if length(nodeset.features) > 0 ~}
           features:
             %{~ for feature in nodeset.features ~}
@@ -66,7 +77,7 @@ nodesets:
             format("ThreadsPerCore=%d", nodeset.cpu_topology.threads_per_core),
             nodeset.resources.gpus > 0 ? format("Gres=gpu:%s:%d", nodeset.gres_name, nodeset.resources.gpus) : "",
           ]))}"
-          dynamic: ${jsonencode(slurm_node_extra)}
+          dynamic: ${jsonencode(format(slurm_node_extra, nodeset.ephemeral_nodes ? "ephemeral" : "static"))}
           %{~ if nodeset.gres_config != null && length(nodeset.gres_config) > 0 ~}
           gresConfig:
             %{~ for gres_line in nodeset.gres_config ~}
@@ -78,7 +89,7 @@ nodesets:
           %{~ if nodeset.resources.gpus > 0 ~}
           customEnv:
             - name: "NVIDIA_DRIVER_CAPABILITIES"
-              value: "compute,graphics,utility,video"
+              value: "compute,graphics,utility,video,ngx"
           %{~ endif ~}
           resources:
             cpu: ${floor(nodeset.resources.cpu_cores * 1000)}m
@@ -314,6 +325,10 @@ nodesets:
             volumeMounts: [{ name: 'image-storage', mountPath: /volume-mount }]
             command: ["grep", ' /volume-mount ${nodeset.node_local_image_storage.spec.filesystem_type} ', "/proc/mounts"]
 
+          # SCHED-3244: never recurse into Docker or Enroot data. User workloads fill them with millions of
+          # files and paths longer than PATH_MAX, which made this container slow or crash-looping, and
+          # the recursive chmod also rewrote modes inside image layers. Only the flat Enroot layer cache
+          # is shared between users and needs its files opened up.
           - name: prepare-node-local-image-storage
             image: cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
             volumeMounts: [{ name: 'image-storage', mountPath: /volume-mount }]
@@ -326,7 +341,14 @@ nodesets:
                 /volume-mount/enroot/${dir} \
               %{~ endfor ~}
                 /volume-mount/docker \
-              && chmod 777 -R /volume-mount/enroot /volume-mount/docker
+              && chmod 777 \
+                /volume-mount/enroot \
+              %{~ for dir in ["cache", "data", "runtime"] ~}
+                /volume-mount/enroot/${dir} \
+              %{~ endfor ~}
+                /volume-mount/docker \
+              && { chmod -R a+rw /volume-mount/enroot/cache || true; }
           %{~ endif ~}
       %{~ endfor ~}
+    %{~ endif ~}
   %{~ endif ~}

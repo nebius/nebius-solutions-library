@@ -22,7 +22,7 @@ variable "iam_project_id" {
     error_message = "ID of the IAM project must start with `project-`."
   }
 }
-data "nebius_iam_v1_project" "this" {
+data "nebius_iam_v2_project" "this" {
   id = var.iam_project_id
 }
 
@@ -37,7 +37,7 @@ variable "iam_tenant_id" {
   }
 }
 
-data "nebius_iam_v1_tenant" "this" {
+data "nebius_iam_v2_tenant" "this" {
   id = var.iam_tenant_id
 }
 
@@ -102,6 +102,52 @@ variable "slurm_login_public_ip" {
   description = "Public or private ip for login node load balancer"
   type        = bool
   default     = true
+}
+
+variable "slurm_login_image_disk" {
+  description = "Per-login image-storage disk. Enabling it also enables Docker for login SSH sessions."
+  type = object({
+    enabled = optional(bool, false)
+    spec = optional(object({
+      size_gibibytes  = number
+      filesystem_type = string
+      disk_type       = string
+    }))
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = !var.slurm_login_image_disk.enabled || var.slurm_login_image_disk.spec != null
+    error_message = "slurm_login_image_disk.spec must be provided if enabled."
+  }
+
+  validation {
+    condition = var.slurm_login_image_disk.spec == null ? true : (
+      var.slurm_login_image_disk.spec.size_gibibytes > 0 &&
+      contains(["ext4", "xfs"], var.slurm_login_image_disk.spec.filesystem_type) &&
+      contains(["NETWORK_SSD_NON_REPLICATED", "NETWORK_SSD_IO_M3"], var.slurm_login_image_disk.spec.disk_type)
+    )
+    error_message = "Login image storage requires a positive size, ext4 or xfs, and NETWORK_SSD_NON_REPLICATED or NETWORK_SSD_IO_M3."
+  }
+}
+
+variable "slurm_login_user_isolation_enabled" {
+  description = "Enable per-user cgroup isolation for login SSH sessions. Required when the login image disk enables Docker."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "pam_slurm_adopt" {
+  description = "Require worker SSH sessions to join a running Slurm job, except for exempt users and groups."
+  type = object({
+    enabled       = optional(bool, false)
+    exempt_users  = optional(list(string), [])
+    exempt_groups = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
 }
 
 variable "tailscale_enabled" {
@@ -496,12 +542,15 @@ resource "terraform_data" "check_nfs" {
 }
 
 variable "nfs_in_k8s" {
-  description = "In-cluster NFS server and its dedicated single-node Kubernetes node group."
+  description = "In-cluster NFS server and its dedicated single-node Kubernetes node group. The NFS server version comes with the Soperator release."
   type = object({
     enabled = bool
     spec = optional(object({
-      version         = string
-      use_stable_repo = bool
+      # No longer supported. Declared only so that tfvars from older recipes fail with an explanation
+      # instead of having these values silently dropped.
+      version         = optional(string)
+      use_stable_repo = optional(bool)
+
       size_gibibytes  = number
       disk_type       = string
       filesystem_type = string
@@ -525,6 +574,16 @@ variable "nfs_in_k8s" {
   })
   default = {
     enabled = false
+  }
+
+  validation {
+    condition     = try(var.nfs_in_k8s.spec.version, null) == null
+    error_message = "nfs_in_k8s.spec.version is no longer supported: the NFS server version comes with the Soperator release. Remove it from your tfvars. If you need a specific version, set nfsServer.version in the soperator-fluxcd-values ConfigMap."
+  }
+
+  validation {
+    condition     = try(var.nfs_in_k8s.spec.use_stable_repo, null) == null
+    error_message = "nfs_in_k8s.spec.use_stable_repo is no longer supported: the NFS server is pulled from the same registry as Soperator, see slurm_operator_stable. Remove it from your tfvars."
   }
 
   validation {
@@ -618,25 +677,26 @@ variable "node_group_version" {
 }
 
 
-variable "platform_cuda_versions" {
-  description = "Per-platform CUDA versions consumed by Slurm/operator (e.g., 13.0.3). Keys are platform IDs (e.g., gpu-h100-sxm)."
-  type        = map(string)
-  default = {
-    cpu-e1         = "13.0.3"
-    cpu-e2         = "13.0.3"
-    cpu-d3         = "13.0.3"
-    cpu-g1         = "13.0.3"
-    gpu-l40s-a     = "13.0.3"
-    gpu-l40s-d     = "13.0.3"
-    gpu-h100-sxm   = "13.0.3"
-    gpu-h200-sxm   = "13.0.3"
-    gpu-b200-sxm   = "13.0.3"
-    gpu-b200-sxm-a = "13.0.3"
-    gpu-b300-sxm   = "13.0.3"
-    gpu-rtx6000    = "13.0.3"
-    gpu-rtx6000-a  = "13.0.3"
-    gpu-gb300      = "13.0.3"
+variable "ubuntu_version" {
+  description = "Ubuntu release for Soperator images. Ubuntu 26.04 requires a CPU-only cluster."
+  type        = string
+  default     = "24.04"
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for platform in local.cluster_platforms :
+      contains(try(module.resources.ubuntu_versions_by_region_platform[var.region][platform], []), var.ubuntu_version)
+    ])
+    error_message = "Ubuntu ${var.ubuntu_version} must be supported by every cluster platform in ${var.region}. Configured platforms: ${join(", ", sort(local.cluster_platforms))}."
   }
+}
+
+variable "platform_cuda_versions" {
+  description = "Optional CUDA overrides keyed by worker platform. Omitted platforms use the recipe's pinned CUDA default for their Ubuntu release and platform. GPU workers select the shared jail when present."
+  type        = map(string)
+  default     = {}
+  nullable    = false
 }
 
 variable "platform_driver_presets" {
@@ -916,7 +976,7 @@ variable "slurm_nodeset_system" {
     }
     boot_disk = {
       type                 = "NETWORK_SSD"
-      size_gibibytes       = 128
+      size_gibibytes       = 192
       block_size_kibibytes = 4
     }
   }
@@ -1008,7 +1068,7 @@ variable "slurm_nodeset_controller" {
     }
     boot_disk = {
       type                 = "NETWORK_SSD"
-      size_gibibytes       = 128
+      size_gibibytes       = 256
       block_size_kibibytes = 4
     }
   }
@@ -1028,7 +1088,8 @@ variable "slurm_nodeset_workers" {
     name = string
     size = number
     autoscaling = optional(object({
-      enabled  = optional(bool, true)
+      # Defaults to enabled for all platforms except gpu-gb300, which does not support autoscaling.
+      enabled  = optional(bool)
       min_size = optional(number, 0)
     }), {})
     resource = object({
@@ -1068,6 +1129,11 @@ variable "slurm_nodeset_workers" {
     # GB300 nodesets always belong to the aggregate named after them.
     aggregate_slurm_nodesets = optional(list(string), [])
     auto_resume              = optional(bool)
+    # Idle seconds after which Slurm powers the nodes down; renders SuspendTime on the NodeSet's NodeName line,
+    # overriding the partition-level and global SuspendTime. 0 suspends idle nodes immediately.
+    # null omits the setting, so the partition-level, then the global SuspendTime applies.
+    # Requires ephemeral_nodes = true: Slurm never suspends nodes of other nodesets.
+    auto_suspend_seconds = optional(number)
     # Deprecated: Partition settings matter a lot, and it doesn't make sense to create partitions with default settings.
     create_partition               = optional(bool)
     ephemeral_nodes                = optional(bool, false)
@@ -1130,6 +1196,25 @@ variable "slurm_nodeset_workers" {
   validation {
     condition = alltrue([
       for worker in var.slurm_nodeset_workers :
+      worker.auto_suspend_seconds == null || (
+        worker.auto_suspend_seconds >= 0 &&
+        floor(worker.auto_suspend_seconds) == worker.auto_suspend_seconds
+      )
+    ])
+    error_message = "slurm_nodeset_workers.auto_suspend_seconds must be null or a non-negative whole number."
+  }
+
+  validation {
+    condition = alltrue([
+      for worker in var.slurm_nodeset_workers :
+      worker.auto_suspend_seconds == null || worker.ephemeral_nodes
+    ])
+    error_message = "slurm_nodeset_workers.auto_suspend_seconds requires ephemeral_nodes = true: Slurm never suspends nodes of other nodesets."
+  }
+
+  validation {
+    condition = alltrue([
+      for worker in var.slurm_nodeset_workers :
       worker.gpu_cluster == null || (
         length(try(trimspace(worker.gpu_cluster.id), "")) > 0 ||
         length(try(trimspace(worker.gpu_cluster.infiniband_fabric), "")) > 0
@@ -1168,6 +1253,25 @@ variable "slurm_nodeset_workers" {
       worker.resource.platform == "gpu-gb300" ? try(coalesce(worker.nvlink.type, "GB300") == "GB300", false) : true
     ])
     error_message = "GB300 worker nodesets must use nvlink.type = \"GB300\"."
+  }
+
+  validation {
+    # GB300 workers are generated as fixed-size, rack-scoped NVLink node groups,
+    # so node group autoscaling cannot be honored. Reject it explicitly instead
+    # of silently turning it off. Omitting autoscaling.enabled is fine: it
+    # resolves to false for GB300.
+    condition = alltrue([
+      for worker in var.slurm_nodeset_workers :
+      worker.resource.platform == "gpu-gb300" ? !try(worker.autoscaling.enabled == true, false) : true
+    ])
+    error_message = format(
+      "Autoscaling is not supported for gpu-gb300 worker nodesets: GB300 workers are provisioned as fixed-size, rack-scoped (%d nodes) NVLink node groups. Set autoscaling.enabled = false (or omit it) for worker nodeset(s): %s.",
+      local.gb300_nodes_per_nodegroup,
+      join(", ", [
+        for worker in var.slurm_nodeset_workers : worker.name
+        if worker.resource.platform == "gpu-gb300" && try(worker.autoscaling.enabled == true, false)
+      ]),
+    )
   }
 
   validation {
@@ -1409,9 +1513,9 @@ variable "slurm_nodeset_login" {
     size               = number
     node_group_enabled = optional(bool, true)
     autoscaling = optional(object({
-      enabled                           = bool
+      enabled                           = optional(bool, false)
       min_size                          = optional(number, 1)
-      max_size                          = optional(number, 4)
+      max_size                          = optional(number, 10)
       target_cpu_utilization_percentage = optional(number, 70)
     }))
     resource = optional(object({
@@ -1785,6 +1889,13 @@ variable "telemetry_enabled" {
   default     = true
 }
 
+variable "prometheus_crds_enabled" {
+  description = "Install the Prometheus Operator CRDs and enable their use by Soperator when telemetry is enabled."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "public_o11y_enabled" {
   description = "Whether to enable public observability endpoints."
   type        = bool
@@ -1854,12 +1965,14 @@ variable "opentelemetry_batch" {
 
   validation {
     condition = (
-      var.opentelemetry_batch == null ||
-      var.opentelemetry_batch.send_batch_size == null ||
-      var.opentelemetry_batch.send_batch_max_size == null ||
-      var.opentelemetry_batch.send_batch_max_size >= var.opentelemetry_batch.send_batch_size
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000) >=
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000)
     )
-    error_message = "opentelemetry_batch.send_batch_max_size must be greater than or equal to send_batch_size when both are set."
+    error_message = format(
+      "Effective opentelemetry_batch.send_batch_max_size (%s) must be greater than or equal to send_batch_size (%s).",
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000),
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000),
+    )
   }
 }
 
@@ -1937,7 +2050,7 @@ variable "nccl_inspector_profiling" {
     verbose  = optional(bool)
   })
   default = {
-    enabled = false
+    enabled = true
   }
   nullable = false
 }
