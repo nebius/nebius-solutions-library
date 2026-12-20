@@ -447,6 +447,21 @@ variable "enable_prometheus" {
   default     = true
 }
 
+variable "grafana_tunnel" {
+  description = "Public Nebius Tunnel configuration for enabled Grafana installations. The tunnel is created when enabled and at least one Grafana implementation is enabled."
+  type = object({
+    enabled       = optional(bool, false)
+    chart_version = optional(string, "1.2.0")
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = trimspace(var.grafana_tunnel.chart_version) != ""
+    error_message = "grafana_tunnel.chart_version must not be empty."
+  }
+}
+
 variable "loki_access_key_id" {
   type    = string
   default = null

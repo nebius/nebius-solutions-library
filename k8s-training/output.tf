@@ -13,6 +13,17 @@ output "grafana_password" {
   value     = module.o11y.nebius_grafana_password
 }
 
+output "prometheus_grafana_password" {
+  description = "Bootstrap admin password for the Grafana bundled with Prometheus; null when Prometheus is disabled."
+  sensitive   = true
+  value       = module.o11y.prometheus_grafana_password
+}
+
+output "grafana_tunnel_urls" {
+  description = "Public HTTPS Grafana URLs keyed by implementation; empty when Grafana tunneling is disabled or no Grafana implementation is enabled."
+  value       = local.grafana_tunnel_enabled ? module.grafana_tunnel[0].urls : tomap({})
+}
+
 output "grafana_service_account" {
   description = "Grafana service account information."
   sensitive   = true

@@ -98,6 +98,11 @@ enable_grafana           = true # Enable or disable Grafana® solution by Nebius
 
 # Local Observability installation
 enable_prometheus = false # Enable or disable Prometheus and Grafana deployment with true or false
+# Nebius Tunnels is in preview. The Grafana tunnel is off by default.
+# Set enabled to true to publish a public HTTPS login URL for each Grafana you enable.
+grafana_tunnel = {
+  enabled = false
+}
 loki = {
   enabled            = false # Enable or disable Loki deployment with true or false
   replication_factor = 2     # Number of Loki replicas for each log chunk (higher = better availability, more storage/network cost)
