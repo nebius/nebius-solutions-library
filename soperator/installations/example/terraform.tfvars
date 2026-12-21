@@ -19,7 +19,7 @@ iam_merge_request_url = ""
 
 # Soperator version.
 # Don't change the default value without a reason.
-slurm_operator_version = "5.0.0"
+slurm_operator_version = "5.0.1"
 
 # Whether the Soperator version is stable or not.
 # Used for selecting the container registry for pulling Helm charts and container images.
@@ -584,7 +584,7 @@ allow_o11y_region_migration = false
 k8s_version = "1.36"
 
 # Mk8s node infra version to pin in Mk8s nodegroups.
-node_group_version = "82"
+node_group_version = "83"
 
 # Whether to add public IP address for each K8s node.
 k8s_cluster_node_ssh_access_public_ip = false
