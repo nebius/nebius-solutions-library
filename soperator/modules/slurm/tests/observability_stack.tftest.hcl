@@ -49,10 +49,12 @@ run "private_metrics_and_persistent_logs" {
 
   assert {
     condition = (
+      yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.infinibandAgent.enabled &&
+      yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.vmStack.values.prometheus-node-exporter.extraArgs == ["--collector.ethtool.device-exclude=ibp.*", "--no-collector.infiniband"] &&
       !can(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.vmStack.values.vmagent.spec.remoteWrite) &&
       !can(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.vmStack.dependsOn)
     )
-    error_message = "A private installation must inherit only the local VMSingle destination and default prerequisites."
+    error_message = "With preinstalled drivers, the agent must own InfiniBand and inherit only the local VMSingle destination and default prerequisites."
   }
 
   assert {
@@ -150,6 +152,8 @@ run "public_metrics_with_ephemeral_volumes" {
   assert {
     condition = (
       !yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.vmLogs.values.server.persistentVolume.enabled &&
+      !yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.infinibandAgent.enabled &&
+      !can(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.vmStack.values.prometheus-node-exporter.extraArgs) &&
       yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.dcgmExporter.values.validateToolkit &&
       [for ref in yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.vmStack.valuesFrom : ref.name] == ["terraform-vmsingle-ephemeral-storage", "terraform-victoria-metrics-operator", "victoria-metrics-operator"]
     )
@@ -188,5 +192,28 @@ run "public_metrics_with_ephemeral_volumes" {
       yamldecode(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.ncclProfiles.configMap.values.resources[0].data.relay).exporters["otlp_http/victoriametrics"].sending_queue.num_consumers == 6
     )
     error_message = "The NCCL persistent queue must fit at least one batch and preserve the configured consumer count."
+  }
+}
+
+run "public_logs_with_agent_infiniband" {
+  command = plan
+
+  plan_options {
+    target = [helm_release.soperator_fluxcd_cm]
+  }
+
+  variables {
+    public_o11y_enabled          = true
+    use_preinstalled_gpu_drivers = true
+    region                       = "eu-north1"
+  }
+
+  assert {
+    condition = (
+      yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.infinibandAgent.enabled &&
+      contains(yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.vmStack.values.prometheus-node-exporter.extraArgs, "--no-collector.infiniband") &&
+      contains([for mount in yamldecode(yamldecode(helm_release.soperator_fluxcd_cm.values[0]).resources[0].data["values.yaml"]).observability.opentelemetry.logs.values.extraVolumeMounts : mount.name], "o11ytoken")
+    )
+    error_message = "Public logging must keep its token when the agent owns InfiniBand."
   }
 }
