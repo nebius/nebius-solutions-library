@@ -36,11 +36,23 @@ runcmd:
 
   - echo "### Get Tailscale Auth Key" >> /tmp/cloud-init.log 2>&1
   - |
-    export TAILSCALE_AUTH_KEY=$(su - ${ssh_user_name} -c '/home/${ssh_user_name}/.nebius/bin/nebius mysterybox payload get --secret-id ${mysterybox_secret_id} --format json' | jq -r '.data[] | .string_value // empty')
+    # The service account's group membership may not have propagated yet, so retry the read.
+    TAILSCALE_AUTH_KEY=""
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+      TAILSCALE_AUTH_KEY=$(su - ${ssh_user_name} -c '/home/${ssh_user_name}/.nebius/bin/nebius mysterybox payload get --secret-id ${mysterybox_secret_id} --format json' 2>> /tmp/cloud-init.log | jq -r '.data[] | .string_value // empty')
+      if [ -n "$TAILSCALE_AUTH_KEY" ]; then
+        break
+      fi
+      echo "Attempt $attempt/10: no Tailscale auth key returned yet" >> /tmp/cloud-init.log 2>&1
+      if [ "$attempt" -lt 10 ]; then
+        sleep 15
+      fi
+    done
     if [ -z "$TAILSCALE_AUTH_KEY" ]; then
-      echo "ERROR: no Tailscale auth key returned for MysteryBox secret ${mysterybox_secret_id}; aborting" >> /tmp/cloud-init.log 2>&1
+      echo "ERROR: no Tailscale auth key returned for MysteryBox secret ${mysterybox_secret_id} after 10 attempts; aborting" >> /tmp/cloud-init.log 2>&1
       exit 1
     fi
+    export TAILSCALE_AUTH_KEY
 
   - echo "### Install Tailscale from official repo" >> /tmp/cloud-init.log 2>&1
   - sudo mkdir -p --mode=0755 /usr/share/keyrings

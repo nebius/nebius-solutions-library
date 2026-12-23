@@ -34,4 +34,8 @@ resource "nebius_compute_v1_instance" "tailscale_peer_relay_instance" {
     tailscale_relay_server_port = var.tailscale.relay_server_port
     mysterybox_secret_id        = var.tailscale.auth_mysterybox_secret_id
   })
+
+  # cloud-init reads the auth key from MysteryBox right after boot, which needs
+  # the service account to already be in the mysterybox-payload-viewer group.
+  depends_on = [nebius_iam_v1_group_membership.mysterybox-sa-binding]
 }

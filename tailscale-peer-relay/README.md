@@ -42,7 +42,7 @@ On first boot, cloud-init:
 
 - Creates the SSH user and installs the provided public key.
 - Installs Nebius CLI for the SSH user and creates a profile that authenticates through the instance metadata service.
-- Reads a Tailscale auth key from MysteryBox secret payload (as the SSH user). If no key is returned, cloud-init stops with an error and the relay does not join the tailnet; see `/tmp/cloud-init.log`.
+- Reads a Tailscale auth key from MysteryBox secret payload (as the SSH user). The read is retried up to 10 times, 15 seconds apart, to give the service account's group membership time to propagate. If no key is returned after that, cloud-init stops with an error and the relay does not join the tailnet; see `/tmp/cloud-init.log`.
 - Installs the requested Tailscale version.
 - Enables `tailscaled`.
 - Opens the firewall (`ufw`) for SSH, the configured relay port (`tailscale.relay_server_port`, UDP), `41641/udp` and `3478/udp`.
