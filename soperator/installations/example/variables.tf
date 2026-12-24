@@ -677,25 +677,26 @@ variable "node_group_version" {
 }
 
 
-variable "platform_cuda_versions" {
-  description = "Per-platform CUDA versions consumed by Slurm/operator (e.g., 13.4.3). Keys are platform IDs (e.g., gpu-h100-sxm)."
-  type        = map(string)
-  default = {
-    cpu-e1         = "13.4.3"
-    cpu-e2         = "13.4.3"
-    cpu-d3         = "13.4.3"
-    cpu-g1         = "13.4.3"
-    gpu-l40s-a     = "13.4.3"
-    gpu-l40s-d     = "13.4.3"
-    gpu-h100-sxm   = "13.4.3"
-    gpu-h200-sxm   = "13.4.3"
-    gpu-b200-sxm   = "13.4.3"
-    gpu-b200-sxm-a = "13.4.3"
-    gpu-b300-sxm   = "13.4.3"
-    gpu-rtx6000    = "13.4.3"
-    gpu-rtx6000-a  = "13.4.3"
-    gpu-gb300      = "13.4.3"
+variable "ubuntu_version" {
+  description = "Ubuntu release for Soperator images. Ubuntu 26.04 requires a CPU-only cluster."
+  type        = string
+  default     = "24.04"
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for platform in local.cluster_platforms :
+      contains(try(module.resources.ubuntu_versions_by_region_platform[var.region][platform], []), var.ubuntu_version)
+    ])
+    error_message = "Ubuntu ${var.ubuntu_version} must be supported by every cluster platform in ${var.region}. Configured platforms: ${join(", ", sort(local.cluster_platforms))}."
   }
+}
+
+variable "platform_cuda_versions" {
+  description = "Optional CUDA overrides keyed by worker platform. Omitted platforms use the recipe's pinned CUDA default for their Ubuntu release and platform. GPU workers select the shared jail when present."
+  type        = map(string)
+  default     = {}
+  nullable    = false
 }
 
 variable "platform_driver_presets" {
@@ -1888,6 +1889,13 @@ variable "telemetry_enabled" {
   default     = true
 }
 
+variable "prometheus_crds_enabled" {
+  description = "Install the Prometheus Operator CRDs and enable their use by Soperator when telemetry is enabled."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "public_o11y_enabled" {
   description = "Whether to enable public observability endpoints."
   type        = bool
@@ -1957,12 +1965,14 @@ variable "opentelemetry_batch" {
 
   validation {
     condition = (
-      var.opentelemetry_batch == null ||
-      var.opentelemetry_batch.send_batch_size == null ||
-      var.opentelemetry_batch.send_batch_max_size == null ||
-      var.opentelemetry_batch.send_batch_max_size >= var.opentelemetry_batch.send_batch_size
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000) >=
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000)
     )
-    error_message = "opentelemetry_batch.send_batch_max_size must be greater than or equal to send_batch_size when both are set."
+    error_message = format(
+      "Effective opentelemetry_batch.send_batch_max_size (%s) must be greater than or equal to send_batch_size (%s).",
+      coalesce(try(var.opentelemetry_batch.send_batch_max_size, null), 5000),
+      coalesce(try(var.opentelemetry_batch.send_batch_size, null), 2000),
+    )
   }
 }
 

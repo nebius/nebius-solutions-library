@@ -1,0 +1,44 @@
+# Example queue for a group of two 8-GPU B300 nodes. Adjust CPU, memory, and
+# GPU quotas to cover the workloads you want to run together on this group.
+# Jobs join by setting the queue-name label.
+# On a fabric, workers can span tier-1 domains. To prefer a single domain,
+# add this entry to metadata.annotations on the worker pod template:
+#   kueue.x-k8s.io/podset-preferred-topology: topology.nebius.com/tier-1
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kueue-training
+  labels:
+    kueue.nebius.com/managed: "true"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: nebius-gpu
+spec:
+  namespaceSelector:
+    matchLabels:
+      kueue.nebius.com/managed: "true"
+  resourceGroups:
+    - coveredResources:
+        - cpu
+        - memory
+        - nvidia.com/gpu
+      flavors:
+        # To use another GPU group, choose its flavor from `kubectl get resourceflavors`.
+        - name: nebius-gpu-0
+          resources:
+            - name: cpu
+              nominalQuota: "370"
+            - name: memory
+              nominalQuota: 5440Gi
+            - name: nvidia.com/gpu
+              nominalQuota: "16"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: training
+  namespace: kueue-training
+spec:
+  clusterQueue: nebius-gpu

@@ -12,7 +12,7 @@ on:
 #    - cron: '30 * * * *'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   TF_VAR_parent_id: project-e02s5a0dpr00nk11bgb0p9
@@ -36,6 +36,12 @@ jobs:
             .github/**
             .assets/**
             docs/**
+            **/*.md
+            **/*.png
+            **/*.jpg
+            **/*.jpeg
+            **/*.gif
+            **/*.svg
 
       - name: Match changed files
         id: parse-changed-files
@@ -83,6 +89,11 @@ jobs:
     - name: Test observability access keys with mocked providers
       run: python3 modules/o11y/tests/check_access_keys.py
 
+    - name: Test Grafana Observability token delivery with mocked providers
+      run: |
+        python3 modules/o11y/tests/test_grafana_cleanup.py
+        python3 modules/o11y/tests/check_grafana_token.py
+
     # Terraform does not discover .example files during recursive formatting.
     - name: Prepare example variables for format checks
       run: |
@@ -95,7 +106,8 @@ jobs:
       run: terraform fmt -check -recursive .
 
   approve_terraform:
-    needs: terraform-format
+    needs: [terraform-format, detect-changes]
+    if: needs.detect-changes.outputs.solutions != '[]'
     name: 'Terraform ${{ matrix.solution }}'
     environment:
       name: project-e02s5a0dpr00nk11bgb0p9
@@ -138,7 +150,13 @@ jobs:
 
     # Preserve the inputs previously loaded from the tracked terraform.tfvars.
     - name: Prepare example variables for Terraform
-      run: cp terraform.tfvars.example terraform.tfvars
+      run: |
+        cp terraform.tfvars.example terraform.tfvars
+        if [[ "${{ matrix.solution }}" == "k8s-training" ]]; then
+          cluster_name="k8s-ci-${GITHUB_RUN_ID}"
+          printf 'cluster_name = "%s"\n' "$cluster_name" > ci.auto.tfvars
+          echo "TF_VAR_cluster_name=$cluster_name" >> "$GITHUB_ENV"
+        fi
 
     - name: Setup SSH keys and agent
       run: |
@@ -318,32 +336,6 @@ jobs:
       run: s5cmd --endpoint-url "https://storage.${TF_VAR_region}.nebius.cloud" sync tests/reports/ s3://terraform-test-reports/${{ matrix.solution }}/
       if: always()
 
-    - name: Load test report history
-      uses: actions/checkout@v4
-      if: always()
-      continue-on-error: true
-      with:
-        ref: gh-pages
-        path: gh-pages
-
-    - name: Build test report
-      uses: simple-elf/allure-report-action@v1.15
-      if: always()
-      with:
-        gh_pages: gh-pages
-        keep_reports: 100
-        subfolder: ${{ matrix.solution }}
-        allure_results: ${{ matrix.solution }}/tests/reports
-
-    - name: Publish test report
-      uses: peaceiris/actions-gh-pages@v4
-      if: always()
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        publish_branch: gh-pages
-        publish_dir: allure-history
-        keep_files: true
-
   cleanup-infra:
     name: 'Cleanup Infra'
     environment:
@@ -351,8 +343,8 @@ jobs:
     concurrency:
       group: project-e02s5a0dpr00nk11bgb0p9
     runs-on: ubuntu-latest
-    needs: terraform
-    if: always() && needs.terraform.result
+    needs: [terraform, detect-changes]
+    if: always() && needs.terraform.result && needs.detect-changes.outputs.solutions != '[]'
     steps:
     - name: Status of the tf tests
       run: echo TF Matrix Job result is ${{ needs.terraform.result }}
@@ -411,6 +403,39 @@ jobs:
           | jq -r 'try .items[] | select(.metadata.name!="terraform-test-reports") | .metadata.id' \
           | eval xargs -r -n 1 nebius $resource delete --id
         done
+
+    - name: Cleanup this run's Grafana tunnel resources
+      if: always() && contains(fromJSON(needs.detect-changes.outputs.solutions), 'k8s-training')
+      shell: bash
+      run: |
+        set -euo pipefail
+        cluster="k8s-ci-${GITHUB_RUN_ID:?}"
+        agent="$cluster-grafana-tunnel-agent"
+        project="${TF_VAR_parent_id:?}"
+
+        # Tunnels have a display title. The IAM resources have metadata names.
+        owned_ids() {
+          local field=$1 value=$2
+          shift 2
+          nebius --format json "$@" list --parent-id "$project" --all |
+            jq -r --arg field "$field" --arg value "$value" \
+              '(.items // [])[] | select(getpath($field | split(".")) == $value) | .metadata.id'
+        }
+
+        delete_ids() {
+          xargs -r -n 1 nebius "$@" delete --id
+        }
+
+        groups=$(owned_ids metadata.name "${agent}s" iam group)
+        for group in $groups; do
+          nebius --format json iam access-permit list --parent-id "$group" --all |
+            jq -r '(.items // [])[].metadata.id' | delete_ids iam access-permit
+        done
+        owned_ids metadata.name "$agent" iam auth-public-key | delete_ids iam auth-public-key
+        # Deleting the service account also removes its group memberships.
+        owned_ids metadata.name "$agent" iam service-account | delete_ids iam service-account
+        for group in $groups; do nebius iam group delete --id "$group"; done
+        owned_ids spec.title "$cluster Grafana" tunnel | delete_ids tunnel
 
     - name: Cleanup k8s node-group service accounts
       if: always()

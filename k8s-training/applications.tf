@@ -48,6 +48,55 @@ module "kuberay-service" {
   serve_config_v2  = var.kuberay_serve_config_v2
 }
 
+module "kueue" {
+  count  = var.kueue.enabled ? 1 : 0
+  source = "../modules/kueue"
+
+  chart_version             = var.kueue.chart_version
+  namespace                 = var.kueue.namespace
+  topology_name             = local.enable_gpu_cluster ? "nebius-gpu-topology" : null
+  gpu_node_groups_by_flavor = local.kueue_gpu_groups_by_flavor
+
+  helm_values = concat([
+    yamlencode({
+      controllerManager = {
+        affinity = {
+          nodeAffinity = {
+            preferredDuringSchedulingIgnoredDuringExecution = [{
+              weight = 100
+              preference = {
+                matchExpressions = [{
+                  key      = "nebius.com/node-group-id"
+                  operator = "In"
+                  values   = [nebius_mk8s_v1_node_group.cpu-only.id]
+                }]
+              }
+            }]
+          }
+        }
+      }
+    })
+  ], var.kueue.helm_values)
+
+  # Provision workers before Helm starts waiting for the controller.
+  depends_on = [
+    nebius_mk8s_v1_node_group.cpu-only,
+    nebius_mk8s_v1_node_group.gpu,
+    nebius_mk8s_v1_node_group.gb300,
+  ]
+}
+
+# Inspect the installed admission webhooks during the solution's test-mode run.
+data "kubernetes_resources" "kueue_webhooks" {
+  for_each = toset(var.test_mode && var.kueue.enabled ? ["MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"] : [])
+
+  api_version    = "admissionregistration.k8s.io/v1"
+  kind           = each.key
+  label_selector = "app.kubernetes.io/instance=kueue"
+
+  depends_on = [module.kueue]
+}
+
 module "opa_gatekeeper" {
   source = "../modules/opa_gatekeeper"
   count  = var.opa_gatekeeper_enable ? 1 : 0

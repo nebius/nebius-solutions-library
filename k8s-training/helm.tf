@@ -34,8 +34,10 @@ module "gpu-operator-custom" {
 
 
 module "device-plugin" {
-  # MK8s disables its built-in plugin for DRA. Skip this separate installation too.
-  count = local.use_driverfull_gpu && !local.gb300_dra_enabled ? 1 : 0
+  # The Device Plugin Marketplace application also installs GFD and NFD.
+  # Keep it enabled with DRA to retain GPU node labels; the application's
+  # device plugin component is disabled by default.
+  count = local.use_driverfull_gpu ? 1 : 0
 
   source     = "../modules/device-plugin"
   parent_id  = var.parent_id
@@ -50,7 +52,6 @@ module "o11y" {
   cluster_id                = nebius_mk8s_v1_cluster.k8s-cluster.id
   k8s_node_group_sa_id      = var.enable_k8s_node_group_sa ? nebius_iam_v1_service_account.k8s_node_group_sa[0].id : null
   k8s_node_group_sa_enabled = var.enable_k8s_node_group_sa
-
   o11y = {
     nebius_o11y_agent = {
       enabled                  = var.enable_nebius_o11y_agent
