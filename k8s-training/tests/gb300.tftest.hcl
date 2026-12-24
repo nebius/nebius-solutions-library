@@ -370,7 +370,7 @@ run "dra_rejects_invalid_kubernetes_version" {
     target = [terraform_data.gb300_validation]
   }
 
-  expect_failures = [terraform_data.gb300_validation]
+  expect_failures = [var.k8s_version]
 }
 
 run "dra_accepts_newer_kubernetes_minor" {
