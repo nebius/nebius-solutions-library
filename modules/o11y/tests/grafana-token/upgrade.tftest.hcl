@@ -32,19 +32,20 @@ run "upgrade_existing_grafana" {
 
   assert {
     condition = (
-      terraform_data.grafana_access_token[0].id == run.deploy_pre_pr_grafana.generator_id &&
+      terraform_data.grafana_access_token[0].id != run.deploy_pre_pr_grafana.generator_id &&
       nebius_applications_v1alpha1_k8s_release.grafana[0].id == run.deploy_pre_pr_grafana.release_id &&
-      nebius_iam_v2_access_key.grafana_key[0].id == run.deploy_pre_pr_grafana.access_key_id
+      nebius_iam_v2_access_key.grafana_key[0].account.service_account.id == nebius_iam_v1_service_account.grafana[0].id &&
+      terraform_data.grafana_access_token[0].triggers_replace.service_account_id == nebius_iam_v1_service_account.grafana[0].id
     )
-    error_message = "An upgrade must preserve the existing token generator, access key and Grafana release."
+    error_message = "Move the token and access key to the dedicated identity while keeping the Grafana release."
   }
 
   assert {
     condition = (
-      trimspace(file(terraform_data.grafana_access_token[0].output.token_path)) == "fixture-observability-token-1" &&
-      !fileexists(terraform_data.grafana_access_token[0].output.previous_token_path)
+      trimspace(file(terraform_data.grafana_access_token[0].output.token_path)) == "fixture-observability-token-2" &&
+      trimspace(file(terraform_data.grafana_access_token[0].output.previous_token_path)) == "fixture-observability-token-1"
     )
-    error_message = "An ordinary upgrade must reuse the pre-PR credential without rotation."
+    error_message = "The migration must preserve the prior credential until rotation is verified."
   }
 
   assert {
@@ -53,5 +54,15 @@ run "upgrade_existing_grafana" {
       alltrue([for ds in module.marketplace_grafana.datasource_config.datasources : ds.version == 0])
     )
     error_message = "The upgraded release must provision all four datasources at version 0."
+  }
+}
+
+run "reapply_scoped_grafana" {
+  command   = apply
+  state_key = "upgrade"
+
+  assert {
+    condition     = trimspace(file(terraform_data.grafana_access_token[0].output.token_path)) == "fixture-observability-token-2"
+    error_message = "An ordinary apply after migration must reuse the scoped credential."
   }
 }
