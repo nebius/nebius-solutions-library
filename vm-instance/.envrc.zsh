@@ -179,10 +179,22 @@ NEBIUS_REGION=$(nebius iam project get --id "$project_id" --format json | jq -r 
 export NEBIUS_REGION
 
 # VPC subnet
-NEBIUS_VPC_SUBNET_ID=$(nebius vpc subnet list \
-  --parent-id "${NEBIUS_PROJECT_ID}" \
-  --format json \
-  | jq -r '.items[0].metadata.id')
+resolve_vpc_subnet() (
+  local project_id=$1 list_cli=${2:-nebius} json subnet_id create_exit
+  json=$("$list_cli" vpc subnet list --parent-id "$project_id" --format json) || exit $?
+  subnet_id=$(jq -r '.items[0].metadata.id // empty' <<< "$json") || exit $?
+  if [ -z "$subnet_id" ]; then
+    nebius vpc v1 network create-default --name default-network --parent-id "$project_id" >/dev/null || {
+      create_exit=$?
+      [ "$create_exit" -eq 14 ] || exit "$create_exit" # ALREADY_EXISTS
+    }
+    json=$(nebius vpc v1 network get-default --parent-id "$project_id" --format json) || exit $?
+    subnet_id=$(jq -er '.subnet.metadata.id // empty' <<< "$json") || exit $?
+  fi
+  printf '%s\n' "$subnet_id"
+)
+NEBIUS_VPC_SUBNET_ID=$(resolve_vpc_subnet "$NEBIUS_PROJECT_ID") || return $?
+unset -f resolve_vpc_subnet
 export NEBIUS_VPC_SUBNET_ID
 
 # Export Terraform variables
