@@ -72,6 +72,8 @@ resources:
 
         observability:
           enabled: ${telemetry_enabled}
+          infinibandAgent:
+            enabled: ${telemetry_enabled && slurm_cluster.use_preinstalled_gpu_drivers}
           publicEndpointEnabled: ${public_o11y_enabled}
           publicEndpointTokenKind: secret
           tsaToken:
