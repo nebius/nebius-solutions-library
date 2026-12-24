@@ -1,0 +1,141 @@
+name: PR review automation
+
+# Reviews each qualifying pull request and posts one comment per version of the code: a new
+# comment when new commits changed the code, the latest comment updated in place for the same code.
+# Skills, modules, settings and scripts are read from the base branch tip, never from
+# the PR's own changes, so a PR can't alter the rules it is judged by.
+#
+# The trigger is pull_request_target, so GitHub runs the workflow file from the base branch, not
+# from the PR: a PR cannot edit this file to get at the API key. The key is an environment secret
+# of the `pr-review` environment, which only allows runs from `main` and the test branch.
+# No PR code is ever checked out or run: the PR is read as data (a diff and file contents).
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: pr-review
+    # No job-wide token: GH_TOKEN is given only to the steps that read from or write to GitHub,
+    # so neither AI step ever holds it.
+    env:
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out the base branch tip (never the PR's own changes)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The branch tip, not pull_request.base.sha: GitHub does not advance that value when the
+          # base branch moves, so it would pin the review to the rules of an older commit.
+          ref: ${{ github.event.pull_request.base.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Step 1, check the PR qualifies
+        id: gate
+        run: python3 .github/pr-review/gate.py
+
+      - name: Step 2, read the PR changes
+        id: collect
+        if: steps.gate.outputs.decision == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/pr-review/collect.sh
+
+      - name: Install Terraform (for the format check only)
+        if: steps.gate.outputs.decision == 'review'
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_wrapper: false
+
+      - name: Step 2, format check
+        id: format
+        if: steps.gate.outputs.decision == 'review'
+        continue-on-error: true
+        run: bash .github/pr-review/format_check.sh
+
+      - name: Install Claude Code
+        if: steps.gate.outputs.decision == 'review'
+        run: npm install -g @anthropic-ai/claude-code@2.1.340
+
+      - name: Step 3, Claude's built-in code review (read-only, no GitHub token, may fail)
+        id: builtin
+        if: steps.gate.outputs.decision == 'review'
+        continue-on-error: true
+        timeout-minutes: 9
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_API_KEY }}
+          ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
+        run: bash .github/pr-review/builtin_review.sh
+
+      - name: Steps 4 and 5, apply the library's rules on top and write the comment (the second AI step)
+        id: review
+        if: steps.gate.outputs.decision == 'review'
+        env:
+          # The key is the repository secret PR_REVIEW_API_KEY, passed under the name
+          # Claude Code expects. It is never written to a file or a comment.
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_API_KEY }}
+          # The private endpoint. If the gateway rejects this address, try it with /v1 on the end.
+          ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
+        run: |
+          mkdir -p .review/out
+          ls -la .review/bundle
+          status=0
+          claude -p "Use the pr-review-automation skill to review this pull request. The input bundle is in .review/bundle/ and holds exactly these files: $(ls .review/bundle | tr '\n' ' '). Claude's built-in code review result is builtin-review.md when it ran. Read each file by its exact path; never conclude a file is missing from a directory search." \
+            --max-turns 25 \
+            --allowedTools "Read" "Grep" "Glob" "Skill" "Edit(.review/out/**)" \
+            --disallowedTools "Bash" "WebFetch" "WebSearch" \
+            --settings '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}' \
+            > .review/claude.out 2> .review/claude.err || status=$?
+          # The console output goes to a public log: print it only when it holds no part of the key.
+          if ! python3 .github/pr-review/leak_check.py .review/claude.out .review/claude.err; then
+            echo "the review's console output was withheld: it may contain part of the API key"
+            exit 1
+          fi
+          cat .review/claude.out
+          cat .review/claude.err >&2
+          exit $status
+
+      - name: Verify the comment
+        id: verify
+        if: steps.review.outcome == 'success'
+        env:
+          LEAK_CHECK_VALUE: ${{ secrets.PR_REVIEW_API_KEY }}
+        run: |
+          python3 .github/pr-review/leak_check.py .review/out/comment.md .review/out/findings.json .review/bundle/builtin-review.md
+          python3 .github/pr-review/verify.py .review/out/comment.md
+
+      - name: Step 6, post a new comment for new code, or update the latest for the same code
+        id: post
+        if: steps.verify.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/pr-review/post.sh .review/out/comment.md
+
+      - name: Record the run
+        if: always()
+        env:
+          RUN_STATUS: ${{ steps.post.outcome == 'success' && 'reviewed' || (steps.gate.outputs.decision == 'skip' && 'skipped' || 'failed') }}
+          RUN_REASON: ${{ steps.gate.outputs.reason }}
+        run: python3 .github/pr-review/record.py
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-review-record-${{ github.event.pull_request.number }}
+          path: .review/record.json
+          if-no-files-found: ignore
+          retention-days: 90
