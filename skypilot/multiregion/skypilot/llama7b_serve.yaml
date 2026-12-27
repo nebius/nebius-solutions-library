@@ -7,7 +7,7 @@ service:
 
 resources:
   cloud: kubernetes
-  accelerators: H200:8
+  accelerators: H200:1
   cpus: 16+
   memory: 120+
   ports: 8000
