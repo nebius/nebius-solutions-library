@@ -9,13 +9,10 @@ mock_provider "string-functions" {}
 mock_provider "kubernetes" {}
 mock_provider "helm" {}
 
-# The Slurm "Extra" field travels to slurmd as a *quoted* JSON document, so the
-# NodeSet values must keep two levels of escaping: the YAML scalar carries the
-# literal surrounding quotes and backslash-escaped inner quotes, and only after
-# YAML parsing does the chart see a value such as
-#   "{ \"ib_pod\": \"$TOPO_SWITCH_TIER2\", \"ib_su\": \"$TOPO_SWITCH_TIER1\" }"
-# Rendering the bare { "ib_pod": ... } object instead loses one level and feeds
-# slurmd an unquoted Extra.
+# slurmd replaces the variables in extraTemplate and keeps everything else, so the
+# parsed YAML value must be the plain JSON document
+#   { "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1", "nodeType": "static" }
+# Extra quotes or backslashes around it would end up in the Slurm Extra field.
 
 variables {
   active_checks_scope              = "essential"
@@ -27,13 +24,13 @@ variables {
 
   # Written as a heredoc on purpose: HCL leaves backslashes alone here, so this
   # is byte-for-byte the line the rendered values file must contain.
-  expected_static_dynamic_line = chomp(<<EOT
-dynamic: "\"{ \\\"ib_pod\\\": \\\"$TOPO_SWITCH_TIER2\\\", \\\"ib_su\\\": \\\"$TOPO_SWITCH_TIER1\\\", \\\"nodeType\\\": \\\"static\\\" }\""
+  expected_static_extra_template_line = chomp(<<EOT
+extraTemplate: "{ \"ib_pod\": \"$TOPO_SWITCH_TIER2\", \"ib_su\": \"$TOPO_SWITCH_TIER1\", \"nodeType\": \"static\" }"
 EOT
   )
 
-  expected_ephemeral_dynamic_line = chomp(<<EOT
-dynamic: "\"{ \\\"ib_pod\\\": \\\"$TOPO_SWITCH_TIER2\\\", \\\"ib_su\\\": \\\"$TOPO_SWITCH_TIER1\\\", \\\"nodeType\\\": \\\"ephemeral\\\" }\""
+  expected_ephemeral_extra_template_line = chomp(<<EOT
+extraTemplate: "{ \"ib_pod\": \"$TOPO_SWITCH_TIER2\", \"ib_su\": \"$TOPO_SWITCH_TIER1\", \"nodeType\": \"ephemeral\" }"
 EOT
   )
 
@@ -77,7 +74,7 @@ EOT
   ]
 }
 
-run "single_nodeset_renders_quoted_node_extra" {
+run "single_nodeset_renders_node_extra_template" {
   command = plan
 
   variables {
@@ -87,19 +84,19 @@ run "single_nodeset_renders_quoted_node_extra" {
   assert {
     condition = [
       for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) :
-      trimspace(line) if strcontains(line, "dynamic:")
-    ] == [var.expected_static_dynamic_line]
+      trimspace(line) if strcontains(line, "extraTemplate:")
+    ] == [var.expected_static_extra_template_line]
     error_message = <<-EOT
-      NodeSet dynamic config must render as
-        ${var.expected_static_dynamic_line}
+      NodeSet extraTemplate must render as
+        ${var.expected_static_extra_template_line}
       got
-        ${join(" ||| ", [for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) : trimspace(line) if strcontains(line, "dynamic:")])}
+        ${join(" ||| ", [for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) : trimspace(line) if strcontains(line, "extraTemplate:")])}
     EOT
   }
 }
 
 # Static NodeSets keep the same Extra whether their mode is defaulted or explicit.
-run "every_nodeset_renders_quoted_node_extra" {
+run "every_nodeset_renders_node_extra_template" {
   command = plan
 
   variables {
@@ -109,18 +106,18 @@ run "every_nodeset_renders_quoted_node_extra" {
   assert {
     condition = [
       for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) :
-      trimspace(line) if strcontains(line, "dynamic:")
-    ] == [var.expected_static_dynamic_line, var.expected_static_dynamic_line]
+      trimspace(line) if strcontains(line, "extraTemplate:")
+    ] == [var.expected_static_extra_template_line, var.expected_static_extra_template_line]
     error_message = <<-EOT
-      Both NodeSets must render dynamic config as
-        ${var.expected_static_dynamic_line}
+      Both NodeSets must render extraTemplate as
+        ${var.expected_static_extra_template_line}
       got
-        ${join(" ||| ", [for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) : trimspace(line) if strcontains(line, "dynamic:")])}
+        ${join(" ||| ", [for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) : trimspace(line) if strcontains(line, "extraTemplate:")])}
     EOT
   }
 }
 
-run "ephemeral_nodeset_renders_quoted_node_extra" {
+run "ephemeral_nodeset_renders_node_extra_template" {
   command = plan
 
   variables {
@@ -133,9 +130,9 @@ run "ephemeral_nodeset_renders_quoted_node_extra" {
   assert {
     condition = [
       for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) :
-      trimspace(line) if strcontains(line, "dynamic:")
-    ] == [var.expected_ephemeral_dynamic_line]
-    error_message = "Ephemeral NodeSets must preserve topology fields and quote the node type in Slurm Extra."
+      trimspace(line) if strcontains(line, "extraTemplate:")
+    ] == [var.expected_ephemeral_extra_template_line]
+    error_message = "Ephemeral NodeSets must preserve topology fields and advertise the ephemeral node type in Slurm Extra."
   }
 }
 
@@ -156,8 +153,8 @@ run "mixed_nodesets_preserve_extra_and_custom_features" {
   assert {
     condition = [
       for line in split("\n", module.slurm.debug_flux_release_nodesets_rendered) :
-      trimspace(line) if strcontains(line, "dynamic:")
-    ] == [var.expected_static_dynamic_line, var.expected_ephemeral_dynamic_line]
+      trimspace(line) if strcontains(line, "extraTemplate:")
+    ] == [var.expected_static_extra_template_line, var.expected_ephemeral_extra_template_line]
     error_message = "Each NodeSet must preserve topology fields and advertise its own type, including with zero initial ephemeral workers."
   }
 
