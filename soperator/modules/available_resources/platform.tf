@@ -66,15 +66,15 @@ locals {
   # Match the image variants shipped with the recipe's Soperator release.
   cuda_versions_by_ubuntu_platform = {
     "24.04" = {
-      (local.platforms.cpu-e2)         = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.cpu-d3)         = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.cpu-g1)         = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.gpu-h100-sxm)   = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.gpu-h200-sxm)   = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.gpu-b200-sxm)   = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.gpu-b200-sxm-a) = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.gpu-b300-sxm)   = { default = "13.0.3", allowed = ["13.0.3"] }
-      (local.platforms.gpu-gb300)      = { default = "13.0.3", allowed = ["13.0.3"] }
+      (local.platforms.cpu-e2)         = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.cpu-d3)         = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.cpu-g1)         = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.gpu-h100-sxm)   = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.gpu-h200-sxm)   = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.gpu-b200-sxm)   = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.gpu-b200-sxm-a) = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.gpu-b300-sxm)   = { default = "13.4.3", allowed = ["13.4.3"] }
+      (local.platforms.gpu-gb300)      = { default = "13.4.3", allowed = ["13.4.3"] }
     }
     "26.04" = {
       (local.platforms.cpu-e2) = { default = "13.5.0", allowed = ["13.5.0"] }
