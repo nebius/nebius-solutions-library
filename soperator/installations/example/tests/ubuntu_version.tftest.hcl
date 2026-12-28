@@ -55,6 +55,10 @@ run "default_ubuntu_on_gpu" {
     condition     = var.ubuntu_version == "24.04"
     error_message = "The default Ubuntu release must remain 24.04."
   }
+  assert {
+    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.4.3"
+    error_message = "Ubuntu 24.04 must render the pinned CUDA 13.4.3 version."
+  }
 }
 
 run "cpu_accepts_resolute" {
@@ -92,10 +96,10 @@ run "cpu_first_mixed_workers_use_gpu_cuda_override" {
   command = plan
   variables {
     slurm_nodeset_workers  = [var.cpu_worker, var.gpu_worker]
-    platform_cuda_versions = { gpu-b300-sxm = "13.0.3" }
+    platform_cuda_versions = { gpu-b300-sxm = "13.4.3" }
   }
   assert {
-    condition     = try(yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion, null) == "13.0.3"
+    condition     = try(yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion, null) == "13.4.3"
     error_message = "The NodeSets chart must receive the GPU platform's CUDA override when the first worker group is CPU-only."
   }
 }
@@ -107,7 +111,7 @@ run "unlisted_gpu_uses_pinned_default" {
     platform_cuda_versions = { gpu-h100-sxm = "13.5.0" }
   }
   assert {
-    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.0.3"
+    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.4.3"
     error_message = "An override for an absent platform must preserve the configured worker platform's pin."
   }
 }
@@ -117,10 +121,10 @@ run "partial_override_matches_platform_default" {
   variables {
     region                 = "eu-north1"
     slurm_nodeset_workers  = var.mixed_gpu_workers
-    platform_cuda_versions = { gpu-h100-sxm = "13.0.3" }
+    platform_cuda_versions = { gpu-h100-sxm = "13.4.3" }
   }
   assert {
-    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.0.3"
+    condition     = yamldecode(module.slurm.debug_flux_release_nodesets_rendered).nodesets.values.cudaVersion == "13.4.3"
     error_message = "The shared jail must use the version common to both GPU platforms."
   }
 }
@@ -149,8 +153,8 @@ run "allowed_override_conflicts_with_other_platform_pin" {
     outputs = {
       cuda_versions_by_ubuntu_platform = {
         "24.04" = {
-          gpu-h100-sxm = { default = "13.0.3", allowed = ["13.0.3", "13.5.0"] }
-          gpu-h200-sxm = { default = "13.0.3", allowed = ["13.0.3"] }
+          gpu-h100-sxm = { default = "13.4.3", allowed = ["13.4.3", "13.5.0"] }
+          gpu-h200-sxm = { default = "13.4.3", allowed = ["13.4.3"] }
         }
       }
       ubuntu_versions_by_region_platform = {
