@@ -393,33 +393,7 @@ Before upgrading an existing cluster:
 4. Suspend the umbrella HelmRelease in `flux-system` before publishing the new
    chart and Terraform values. Terraform updates the watched values ConfigMap
    before updating the bootstrap release.
-5. (Optional) While the umbrella is suspended, pause worker rollouts. Flux
-   upgrades the operator before the NodeSets, and both change the worker Pods.
-   Workers that run jobs restart once, after their jobs finish. An idle worker,
-   or a worker whose job finishes between the two updates, can restart twice if
-   the NodeSets are updated more than about 3 minutes after the operator. To
-   avoid this, merge the following into `values.yaml` of the
-   `soperator-fluxcd-values` ConfigMap:
-
-   ```yaml
-   soperator:
-     values:
-       controllerManager:
-         manager:
-           controllersEnabled:
-             rollingupdate: false
-   ```
-
-   The pause works for NodeSets with
-   `rolling_update_strategy = "slurmAwareRollingUpdate"`, which is the default.
-   NodeSets with `"rollingUpdate"` are still updated right away. During the
-   pause, Kubernetes node maintenance waits for the workers.
-6. Resume the umbrella HelmRelease after the new chart and values are in place.
-7. If you paused rollouts in step 5, wait until the `nodesets` HelmRelease in
-   `flux-system` is ready at the new version and the worker StatefulSets use the
-   new image. Then remove the override. Workers finish their running jobs and
-   restart once. Do not leave the override in place: workers are not updated
-   without this controller.
+5. Resume the umbrella HelmRelease after the new chart and values are in place.
 
 ### 7. (Optional) Verify Kubernetes Setup
 
