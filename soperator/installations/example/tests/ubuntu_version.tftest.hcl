@@ -48,9 +48,6 @@ run "default_ubuntu_on_gpu" {
   variables {
     slurm_nodeset_workers = [var.gpu_worker]
   }
-  plan_options {
-    target = [module.slurm.helm_release.soperator_fluxcd_cm]
-  }
   assert {
     condition     = var.ubuntu_version == "24.04"
     error_message = "The default Ubuntu release must remain 24.04."
