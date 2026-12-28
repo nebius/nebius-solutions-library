@@ -1,115 +1,88 @@
 ---
 module: terraform
-applies_to: any added or changed `.tf`, `.tftpl` or `.tftest.hcl` file (TF-1 is judged on `.tf` files only, from the format-check report)
+applies_to: Terraform roots, modules, tfvars, examples, tests, templates, setup scripts and workflow inputs
+owner: Terraform maintainers
+guideline: https://developer.hashicorp.com/terraform/language
 ---
 
 # Terraform
 
-## Allowed providers
-- `nebius/nebius`
-- Providers from the `hashicorp/` namespace
-- `gavinbunney/kubectl`
-(Draft list: the leader corrects it.)
+### TF-1 | active | validation
 
-## Rules
+Use only the reviewed SHA’s Static checks / Terraform fmt result from `pr.json`. Record Not run when unavailable. CI excludes `k8s-inference/terraform.tfvars.example`. Never infer validation or formatting from appearances.
 
-### TF-1
-- level: warn
-- open: no
-- flag: a changed `.tf` file that the format-check report lists as failing `terraform fmt` (2-space indent, aligned `=` within a block). Use the report; never judge formatting by eye. If the report is missing, say the format check was not run and report no format finding.
-- evidence: the report's entry and, where visible, the misaligned line.
-- fix: run `terraform fmt`.
+Pass: A different SHA has a failing check.
 
-### TF-2
-- level: warn
-- open: no
-- flag: a `required_providers` entry with no `source`, or with no `version` (the repository's `.tflint.hcl` requires both).
-- evidence: the entry's lines.
-- fix: add the missing `source` and a version constraint.
+Check: A matching failed check appears in Validation.
 
-### TF-3
-- level: warn
-- open: no
-- flag: a provider source or version outside the allowed providers above. Judge against the list, never from memory.
-- evidence: the `source` or `version` line.
-- fix: use an allowed provider and version, or ask the owners to extend the list.
+### TF-2 | active | suggestion
 
-### TF-4
-- level: warn
-- open: yes (`provider.tf` against `terraform.tf` is not settled)
-- flag: provider declarations in a file whose name differs from the folder's siblings.
-- evidence: the file name.
-- fix: follow the sibling solutions' file name.
+Check origin, explicit source and compatible version constraint per root for new external providers, including `nebius/nebius`. Allow minimum versions in reusable modules and Terraform built-ins. Assume no repository-wide allowlist, version floor, filename, placement or lint requirement. Merge legacy sources into URL-5.
 
-### TF-5
-- level: warn
-- open: no
-- flag: a hardcoded project or tenant ID or IP address; or an unrelated block (for example a `module` block) in a provider file.
-- evidence: the exact line.
-- fix: move it to a variable, or to a file that fits the block.
+Pass: A reusable module sets an appropriate minimum in providers.tf.
 
-### TF-6
-- level: warn
-- open: no
-- flag: a `provider "nebius"` block with an explicit `domain = "api.<geography>.nebius.cloud:443"`, or an endpoint built by interpolation from `var.region`. The provider resolves its own endpoint, and the global `api.nebius.cloud` is region-aware. An explicit `domain = "api.nebius.cloud"` (global, no region, no `:443`) is not a finding.
-- evidence: the `domain` or endpoint line.
-- fix: remove the override and let the provider resolve it.
+Check: An external provider has no source or version constraint.
 
-### TF-7
-- level: warn
-- open: no
-- flag: a region written as a literal in a resource body where `var.region` is in scope (whichever region it is; `eu-north1` is the common case); a `variable "region"` whose default is not `eu-west2`; a static region or GPU-platform table added to a README; or a new GPU platform or preset with no word on which region it was tested in. An unfamiliar region string is never a finding, so never validate a region against a list.
-- evidence: the exact line.
-- fix: read the region from the variable, link the Nebius availability documentation instead of listing regions, and say where a new platform was tested.
+### TF-6 | active | suggestion
 
-### TF-8
-- level: warn
-- open: no
-- flag: an endpoint built by hand where the owning resource exposes it: an Object Storage endpoint or region assembled from `var.region` with `format()` or interpolation instead of the bucket's `status.domain_name` and `status.region`; an mk8s URL built instead of read from `status.control_plane.endpoints`; downstream config that re-derives a value a Terraform output already exposes (two sources of truth). A new `.status.*` reference is checked against a working example in the repository copies, because these paths are nested and easy to get wrong.
-- evidence: the line that builds or re-derives the value.
-- fix: read it from the resource's `status` or from the existing output.
+Resolve a new explicit API domain including interpolation. Prefer default resolution or the global endpoint for unnecessary EU/US overrides in portable solutions. Host suffixes alone do not prove routing. Exempt regional service endpoints and intentional regional use. A proven MAN dependency belongs only to URL-1.
 
-### TF-9
-- level: fail
-- open: no
-- flag: `parent_id` and `tenant_id` swapped (`parent_id` is the project ID, `tenant_id` is the tenant); or a resource type without the version segment, since `nebius_<service>_v1_<resource>` is the form (for example `nebius_mk8s_v1_cluster`), and a type without `_vN_` does not exist.
-- evidence: the line that wires the ID or names the type.
-- fix: swap them back, or add the version segment.
+Pass: Intentional regional S3 endpoint.
 
-### TF-10
-- level: warn
-- open: no
-- flag: a new example under a directory the repository's CI workflow covers that expects a different variable name for `parent_id` or `tenant_id` than the workflow supplies (read the workflow's `env:` block and `paths:` filter in the repository copy, never from memory).
-- evidence: the variable name and the workflow's name for it.
-- fix: use the variable names the workflow supplies.
+Check: A portable root unnecessarily forces the EU public API.
 
-### TF-11
-- level: warn
-- open: no
-- flag: a variable that holds a token, key, password or kubeconfig without `sensitive = true`, or an `output` that exposes a token, endpoint credential or generated password without it. Without it the value shows in plan output and in state in the clear.
-- evidence: the variable or output block's lines.
-- fix: add `sensitive = true`.
+### TF-7 | active | suggestion
 
-### TF-12
-- level: warn
-- open: no
-- flag: a Helm chart repository or version, a container image repository or tag (test images such as NCCL tests included) or a CLI installer URL written as a literal in a resource body with no variable behind it; a container image from a regional registry host instead of `cr.nebius.cloud`; a CLI installer URL a user cannot override. A literal default inside a `variable` block is fine.
-- evidence: the exact line.
-- fix: add a variable whose default is the literal.
+Trace the selected region to the actual resource. No default region is mandatory. Under STD-1 prefer a current availability link for platform guidance. Under STD-3 ask for the tested region or why testing was skipped.
 
-### TF-13
-- level: warn
-- open: no
-- flag: a `module` block whose `source` is a git URL or registry address without `ref=` or `version`. A local `source = "../../modules/..."` path needs none. Also third-party providers (`hashicorp/helm`, `gavinbunney/kubectl`, `dstaroff/units`) pinned differently from the sibling examples.
-- evidence: the `source` line.
-- fix: pin it the way the sibling examples do.
+Pass: The caller deliberately selects a different region.
 
-### TF-14
-- level: note
-- open: no
-- flag: example code that validates its own inputs and reports every problem in one combined "configuration is invalid" message instead of naming each missing value.
-- evidence: the message line.
-- fix: report each missing value on its own, naming it.
+Check: A resource silently disregards the documented region input.
 
-## Notes
-`terraform fmt` and `terraform validate` are judged only through the format-check report (TF-1), never by eye. Judge a version floor by finding the newest floor in the repository copies: a new directory whose `>=` floor is lower than the newest floor already in the repository is a nit (normally copied from an older example).
+### TF-8 | active | suggestion
+
+Check the provider version, consumer format and reachability. Prefer bucket `status.domain_name` and `status.region`, the reachable public or private MK8s control-plane endpoint, or existing outputs. Allow bootstrap and backend configuration where these values cannot be read.
+
+Pass: A backend uses a supplied endpoint.
+
+Check: A VM region is used to reconstruct the URL of a bucket in another region.
+
+### TF-9 | active | blocker
+
+Only a demonstrated mismatch with the exact resource contract and selected provider version qualifies. A group membership can have a group parent. A prefix or `v1alpha1` proves nothing. Validate can reject unsupported types but cannot establish remote parent ownership.
+
+Pass: The schema permits a group as parent.
+
+Check: The selected provider demonstrably lacks the declared resource type.
+
+### TF-10 | active | suggestion
+
+Trace matrix, directory, mappings, setup exports, variable files and CLI flags. Cite both the required input and the point where the value is lost. NEW-2 includes an unintended empty value winning over an export after a documented copy or `-var-file`. Check later overrides. Ignore comments, valid sentinels and unloaded examples.
+
+Pass: A renamed input is mapped or a later flag supplies the value.
+
+Check: Copying the example as terraform.tfvars overwrites a required TF_VAR export with an empty string.
+
+### TF-11 | active | suggestion
+
+Follow actual secrets through inputs and outputs. Mark sensitive values and restrict state and saved plan access. Marking a value sensitive does not remove it from state. Escalate proven exposure once via SEC-4 or SEC-5.
+
+Pass: A variable holds only a public key path.
+
+Check: A generated password flows to an unprotected output.
+
+### TF-12 | active | suggestion
+
+Allow explicit chart versions, image tags and digests. Prefer overrides for deployment-specific repositories or settings that prevent reuse. Report floating images only under SEC-2. Respect the paused registry and installer proposals.
+
+Pass: A chart has a fixed version.
+
+Check: A chart silently follows the latest release or an environment-specific repository cannot be overridden.
+
+### TF-13 | active | suggestion
+
+For reproducible builds prefer exact registry module versions and full Git commit refs. Exempt local sources. Check provider compatibility within each root. Do not claim automated enforcement.
+
+Pass: A relative local module source.
+
+Check: A reproducible build depends on a moving Git branch.

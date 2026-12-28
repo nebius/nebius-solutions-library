@@ -1,62 +1,64 @@
 ---
 module: api-urls
-applies_to: any added or changed line in `.tf`, `.tfvars`, `.sh`, `.md`, `.yaml`, `.yml`, `.json` files (provider blocks, CLI profiles, scripts, docs)
+applies_to: service hosts, downloads and links in code, templates, CLI profiles and customer instructions
+owner: API and DevTools maintainers
+guideline: https://docs.nebius.com/terraform-provider/manage/migrate
 ---
 
-# API URLs (deMANization)
+# Api Urls
 
-The public Nebius API is the global `api.nebius.cloud`: no region prefix and no explicit `:443`.
+### URL-1 | active | blocker
 
-## Rules
+Require a new direct dependency on `api.eu-north1.nebius.cloud` in a portable example AND current evidence that it routes through MAN. Without routing evidence ask for confirmation in Validation. Use the default or `api.nebius.cloud`. Resolve interpolations and merge TF-6. Evaluate each service separately. Regional S3, a mix of domains, migration notes and intentional regional use are fine.
 
-### URL-1
-- level: fail
-- open: no
-- flag: a hardcoded regional API endpoint, such as `api.eu.nebius.cloud`, `api.us.nebius.cloud` or `api.eu-north1...`.
-- evidence: the exact line that holds the endpoint.
-- fix: use the global `api.nebius.cloud`, with no region and no `:443`.
+Pass: Global API with regional S3 and the regional PostgreSQL CA.
 
-### URL-2
-- level: fail
-- open: no
-- flag: an internal or private endpoint in the public library: `api.nbcloud.net`, `api.private-api.*`, `*.nbhost.net`, `*.nebius.dev`.
-- evidence: the exact line.
-- fix: remove it and use the public endpoint.
+Check: Portable setup forces the gateway and the current MAN route is confirmed.
 
-### URL-3
-- level: fail
-- open: no (the rule fails; only the exact replacement is still to confirm)
-- flag: a host that points at MAN, for example `mirror.eu.nebius.cloud`.
-- evidence: the exact line.
-- fix: use `mirror.us.nebius.cloud` or `artifacts.nebius.cloud/...`; say that the exact replacement is not confirmed.
+### URL-2 | active | blocker
 
-### URL-4
-- level: warn
-- open: yes (`auth.nebius.com` may be the global one)
-- flag: a regional federation or auth host, such as `auth.eu.nebius.com`.
-- evidence: the exact line.
-- fix: check whether a global auth host applies.
+A required public step depends on an employee-only gateway or guide, including `api.nbcloud.net`, `api.testing.nbcloud.net`, `api.private-api.{prod,tst}.man.nbhost.net` or `docs.nebius.dev`. Recommend a verified public equivalent. Exclude endpoints the customer creates. Report once with SEC-6.
 
-### URL-5
-- level: warn
-- open: yes (the recommended global URL is unknown)
-- flag: a Terraform provider source URL that contains a region, such as `terraform-provider.storage.eu-north1.nebius.cloud`.
-- evidence: the exact line.
-- fix: ask the owners for the global URL.
+Pass: The reader creates a private endpoint before using it.
 
-### URL-6
-- level: warn
-- open: no
-- flag: a regional endpoint with a nearby comment that justifies it; or a comment that contradicts the change (for example a comment about the EU control plane next to a global URL).
-- evidence: the endpoint line and the comment line.
-- fix: remove or update the stale comment, or confirm the justification.
+Check: An internal link previously used only in tests becomes mandatory in a public quickstart.
 
-### URL-7
-- level: warn
-- open: no
-- flag: global and regional endpoints mixed within the same PR.
-- evidence: one line of each kind.
-- fix: use the global endpoint everywhere in the PR.
+### URL-3 | active | suggestion
 
-## Notes
-Judge only lines the PR adds or changes. A global URL change that is correct passes with no finding.
+Warn on a new dependency on `mirror.eu.nebius.cloud`. Verify the exact repository, version, failover and independence from MAN before switching. Never automatically substitute the US mirror or an artifacts path.
+
+Pass: A migration note describes the old mirror.
+
+Check: A setup script now depends on the EU mirror.
+
+### URL-4 | paused | suggestion
+
+Allow `auth.eu.nebius.com` and `auth.nebius.com`. Only investigate a particular unsupported login flow with IAM confirmation.
+
+Pass: Both sign-in hosts appear.
+
+Check: A regional login host alone stays silent, including in the built-in pass.
+
+### URL-5 | active | blocker
+
+Match only `terraform-provider.storage.eu-north1.nebius.cloud/nebius/nebius` and `terraform-provider-nebius.storage.ai.nebius.cloud/nebius/nebius` as actual `required_providers` sources. Use `nebius/nebius` with a compatible constraint and follow the provider migration guide for existing state.
+
+Pass: Old source shown only in upgrade instructions.
+
+Check: A new root declares either legacy source.
+
+### URL-8 | paused | blocker
+
+Proposal pending approval. Confirm a required image pull outside MAN from `cr.eu-north1.nebius.cloud`. Verify destination region, image and tag or digest before recommending a local copy or working alias at `cr.nebius.cloud`.
+
+Pass: A MAN-only pull.
+
+Check: Cross-region pull remains silent while paused.
+
+### URL-9 | paused | blocker
+
+Proposal pending approval. Only new CLI installation commands using `storage.eu-north1.nebius.cloud/cli/install.sh` would move to `https://artifacts.nebius.cloud/cli/install.sh`. Exclude migration notes and all other objects.
+
+Pass: The PostgreSQL `msp-certs/ca.pem` path.
+
+Check: The exact old installer path stays silent while paused.

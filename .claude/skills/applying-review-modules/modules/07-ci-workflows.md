@@ -1,41 +1,48 @@
 ---
 module: ci-workflows
-applies_to: any added or changed file under `.github/workflows/` or `.github/actions/` (`.yml` or `.yaml`)
+applies_to: workflow YAML, local actions, scripts, artifact consumers and reusable workflows
+owner: CI maintainers
+guideline: https://docs.github.com/en/actions/reference/security/secure-use
 ---
 
-# CI workflows
+# Ci Workflows
 
-A workflow runs with the repository's secrets and a token. Judge the whole file, not only the changed lines: when the diff shows part of a workflow, read the file in the base copy and judge the merged result, and say "verify" for what you cannot see.
+### CI-1 | active | blocker
 
-## Rules
+Trace untrusted content through checkout, scripts, local actions or artifacts to actual execution with secrets or write access. Prove both execution and privilege. For production review restrict origin and main target before checkout and use the trusted event commit (`github.sha` on pull_request_target). Treat head content as data.
 
-### CI-1
-- level: fail
-- open: no
-- flag: a workflow triggered by `pull_request_target` (or by `workflow_run` acting on a pull request) that checks out the pull request's own code: `actions/checkout` with `ref` set to `github.event.pull_request.head.sha`, `github.event.pull_request.head.ref`, `github.head_ref` or `refs/pull/*/merge`. The job then runs a contributor's code with the base repository's secrets and a write-capable token, and a fork's pull request needs no approval. A `pull_request_target` workflow that checks out only the base ref and treats the pull request's files as data is not a finding.
-- evidence: the `ref:` line and the trigger line; name in the reasoning the later step that runs the checked-out code and any secret or write token in scope.
-- fix: trigger on `pull_request` so fork pull requests run with no secrets; or keep `pull_request_target` but check out the base branch and treat the pull request's files as data; or split it into an unprivileged `pull_request` workflow that builds and uploads an artifact and a separate `workflow_run` workflow that deploys the artifact without executing anything from it, with the deploy secret in a protected environment that needs approval.
+Pass: The trusted event commit runs tools that only read the patch.
 
-### CI-2
-- level: warn
-- open: no
-- flag: `permissions: write-all`, or a `permissions` block that grants write on `contents`, `actions`, `id-token` or `packages` where nothing in the workflow's steps needs it. Report `write-all` here, not under SEC-2.
-- evidence: the `permissions` line.
-- fix: set `permissions: contents: read` at the top and grant only the specific scopes a job needs, at job level.
+Check: A privileged job executes a script from an untrusted PR artifact.
 
-### CI-3
-- level: warn
-- open: no
-- flag: a value an outside person controls, written into a `run:` script or an `actions/github-script` script with `${{ ... }}`: `github.event.pull_request.title`, `.body`, `.head.ref`, `.head.label`, `github.head_ref`, `github.event.issue.title`, `.body`, `github.event.comment.body`, `github.event.review.body`. The shell runs whatever the text contains.
-- evidence: the exact line.
-- fix: pass the value in through `env:` and read it as a quoted shell variable.
+### CI-2 | active | suggestion
 
-### CI-4
-- level: note
-- open: no
-- flag: a new workflow file with no `permissions:` key at workflow or job level, so the token's scope depends on a repository setting.
-- evidence: the file name.
-- fix: add an explicit `permissions:` block with the least access the jobs need.
+Compare each effective job grant against actual operations. Check inherited settings and event restrictions. Consider OIDC id-token write separately. Keep review read-only and grant pull-requests write only to a trusted publisher. Merge CI-4.
 
-## Notes
-The repository's own `pr-size-labeler.yml` uses `pull_request_target` without checking out the pull request's code; that pattern passes CI-1. A secret reaching a step that runs a script from a same-repository pull request is normal CI and is not a finding by itself; it matters under CI-1 because a fork's pull request can change that script.
+Pass: Only the publisher has comment write access.
+
+Check: A read-only analysis job receives unused write permissions.
+
+### CI-3 | active | suggestion
+
+Trace outside text into executable Bash or github-script syntax. Pass it through an intermediate environment variable with quoted expansion, context.payload or process.env. Test punctuation and newlines. Normal event comparisons are fine.
+
+Pass: A title containing quotes and line breaks is treated as data.
+
+Check: A PR body is interpolated directly in a run script.
+
+### CI-4 | active | validation
+
+Resolve permissions per job. A missing workflow-level block alone proves nothing. Record unknown defaults as unverified. Route demonstrated excess to CI-2.
+
+Pass: Every job explicitly limits permissions.
+
+Check: Inherited settings cannot be determined.
+
+### NEW-6 | active | suggestion
+
+Check changed external action references for a full commit SHA from the named upstream. Exclude local references. Retain a version comment and separate upgrades from pinning. Recommend the same for remote reusable workflows. Unconfirmed origin belongs in Validation.
+
+Pass: A local action or upstream-verified commit with version comment.
+
+Check: A new remote action follows a moving tag.

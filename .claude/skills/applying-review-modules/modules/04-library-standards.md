@@ -1,30 +1,32 @@
 ---
 module: library-standards
-applies_to: any PR that adds or changes a solution folder, a README, or the PR description
+applies_to: solution docs, links, renamed targets, setup inputs and every PR description
+owner: Solutions maintainers
+guideline: https://github.com/nebius/nebius-solutions-library/blob/main/README.md
 ---
 
-# Library standards and docs
+# Library Standards
 
-## Rules
+### STD-1 | active | suggestion
 
-### STD-1
-- level: warn
-- open: no
-- flag: a new solution whose README lacks any of: purpose, prerequisites, usage, inputs and outputs, cleanup.
-- evidence: the README's added lines, naming what is missing.
-- fix: add the missing sections.
+For independently deployable solutions check discovery from the root or agreed index, prerequisites, required inputs, deployment, observable success, relevant outputs, cleanup and retained resources (NEW-4). Exempt internal modules and fixtures. For edits check affected steps only. Follow links and generated docs. Flag contradictory instructions once, never historical notes or naming by analogy. Merge NEW-3 and REU-2 overlaps.
 
-### STD-2
-- level: warn
-- open: no
-- flag: a folder or file name that does not follow the sibling solutions' naming.
-- evidence: the new name and a sibling's name, if visible in the diff; otherwise say "verify".
-- fix: rename to match the siblings.
+Pass: A catalog points through an index to a complete guide.
 
-### STD-3
-- level: note
-- open: no
-- report: in the validation section only, never as a finding, because it points to no file and line in the diff
-- flag: a PR description that does not say what changed and how it was tested.
-- evidence: the description's text.
-- fix: add what and how tested.
+Check: A new standalone solution lacks a way to confirm success and identify retained resources.
+
+### STD-3 | active | validation
+
+Include NEW-1 in Validation only. Ignore headings and HTML comments. Ask once for the change, user impact or explicit no user-facing change, checks and results or Not run with reason. Testing is optional. Mention tested platform region when relevant.
+
+Pass: Release notes explain no user impact and why tests were skipped.
+
+Check: The PR body contains only headings and template comments.
+
+### NEW-3 | active | suggestion
+
+Check changed relative links and links affected by target moves or anchor changes in the proposed tree. Cite both sides of a demonstrated break. Compare required input names with declarations, examples and setup exports. Accept a documented source or earlier generation step.
+
+Pass: A wrapper creates the documented input before use.
+
+Check: The target moves and an unchanged caller still links to the old path.

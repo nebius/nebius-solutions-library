@@ -2,7 +2,7 @@
 """Step 1: decide whether to review this pull request or skip it.
 
 Reads the event and the settings file (both from trusted places: the event from
-GitHub, the settings from the base branch checkout). Writes decision=review|skip and
+GitHub, the settings from the trusted checkout). Writes decision=review|skip and
 reason=... to $GITHUB_OUTPUT. Uses no AI and no network.
 """
 import json
@@ -45,34 +45,34 @@ def out(decision, reason):
     print("%s: %s" % (decision, reason))
 
 
-def main():
-    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
-        pr = json.load(fh)["pull_request"]
+def exclusion(pr, repo, sha):
+    """Use the same checks on the event and the live PR immediately before posting."""
     settings = read_settings(SETTINGS)
-    labels = {l["name"].lower() for l in pr.get("labels", [])}
-    excluded_labels = {s.lower() for s in settings.get("excluded_labels", [])}
-    prefixes = settings.get("excluded_title_prefixes", [])
-    test_bases = settings.get("test_base_branches", [])
-
-    head_repo = (pr.get("head", {}).get("repo") or {}).get("full_name")
-    base_repo = (pr.get("base", {}).get("repo") or {}).get("full_name")
-    if head_repo != base_repo:
-        return out("skip", "fork: a pull request from a fork can't read the repository secrets, so it was not reviewed")
-    if pr.get("draft") and pr.get("base", {}).get("ref") not in test_bases:
-        return out("skip", "draft: drafts are not reviewed")
-    hit = sorted(labels & excluded_labels)
-    if hit:
-        return out("skip", "excluded label: %s" % ", ".join(hit))
-    title = pr.get("title") or ""
-    for prefix in prefixes:
-        if title.startswith(prefix):
-            return out("skip", "excluded title prefix: %s" % prefix)
-    return out("review", "qualifies")
+    if not repo or (pr["head"]["repo"] or {}).get("full_name") != repo:
+        return "fork"
+    if pr["base"]["repo"]["full_name"] != repo or pr["base"]["ref"] != "main":
+        return "target"
+    if pr["head"]["sha"] != sha:
+        return "head_changed"
+    if pr["state"] != "open":
+        return "closed"
+    if pr["draft"] is not False:
+        return "draft"
+    labels = {label["name"].casefold() for label in pr["labels"]}
+    if any(s.casefold() in labels for s in settings["excluded_labels"]):
+        return "excluded_label"
+    if pr["title"].startswith(tuple(settings["excluded_title_prefixes"])):
+        return "excluded_title"
+    return None
 
 
 if __name__ == "__main__":
     try:
-        main()
-    except Exception as exc:  # fail closed: no review, run marked failed
-        print("gate failed: %s" % exc, file=sys.stderr)
-        sys.exit(1)
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
+            reason = exclusion(json.load(fh)["pull_request"], os.environ["REPO"], os.environ["HEAD_SHA"])
+        if reason:
+            out("skip", reason)
+        else:
+            out("review", "qualifies")
+    except Exception:
+        sys.exit("gate failed")

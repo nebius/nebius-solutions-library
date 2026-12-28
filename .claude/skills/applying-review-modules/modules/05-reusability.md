@@ -1,22 +1,16 @@
 ---
 module: reusability
-applies_to: any added or changed `.tf`, `.sh` or README file in a solution folder
+applies_to: changed solution instructions, scripts and configuration
+owner: Solutions maintainers
+guideline: https://github.com/nebius/nebius-solutions-library/blob/main/README.md
 ---
 
 # Reusability
 
-## Rules
+### REU-2 | active | suggestion
 
-### REU-1
-- level: warn
-- open: no
-- flag: a value that should be a variable but is hardcoded in the solution (names, sizes, regions, IDs).
-- evidence: the exact line.
-- fix: add a variable with a sensible default.
+Trace from the documented working directory through scripts, prerequisites, generated files and environment. Cite the first failing command and missing step. A wrapper may initialize resources. Use regression only for a previously working setup that breaks without migration guidance. Mark uncertain evidence unverified. Trace documented choices to actual use and reuse inputs. Route regions, images and private IDs to their specific rules.
 
-### REU-2
-- level: note
-- open: no
-- flag: steps in a README or script that cannot be run in the order given.
-- evidence: the lines where the order breaks.
-- fix: reorder, or state the prerequisite.
+Pass: A wrapper initializes before deploying.
+
+Check: A new quickstart reads a file before the documented generation step.

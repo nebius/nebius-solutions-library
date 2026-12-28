@@ -1,8 +1,13 @@
-# Adding or changing a check module
+# Changing review rules
 
-A module is one Markdown file in `modules/`. The next review picks it up with no other change.
+Add a Markdown file to `modules/` with a unique module name, scope, responsible owner
+and guideline URL in the header. Each rule inherits that owner and guideline. Follow
+the existing heading format `### ID | state | level`. State is active, advisory or paused.
+Levels are blocker, suggestion, nit or validation. Advisory items appear in Validation
+without affecting counts. Paused checks stay silent across both passes.
 
-1. Copy any file in `modules/` and rename it `NN-topic.md`.
-2. In the header, set `module` (a short name) and `applies_to` (which files or kinds of change it covers; the review skips the module for PRs it doesn't touch). Name the file kinds exactly: a changed file whose kind no module names is reported as an uncovered area in the comment's Validation section and in the run's closing line.
-3. Add one entry per rule: an ID, a `level` (`fail` becomes a blocker, `warn` a suggestion, `note` a nit), `open` (yes if the rule is still unconfirmed: such a rule never rises above a suggestion), what to `flag`, the `evidence` to quote, and a `fix`. Add a `report:` line only when a finding should appear in one place only (for example `report: in the validation section only`).
-4. Never put a secret in a module. Open it as an ordinary PR; modules are read from the base branch, so a change counts only after it is merged.
+Describe the evidence, exceptions and remedy. Add a sanitized Pass and Check pair and
+replay it with the offline tests. For validation-only rules describe what to record.
+Use no real customer data or secret fragments. Register a mandatory module in
+`policy.py` so its removal fails closed. Other modules are discovered automatically.
+Only rules merged into the trusted commit apply to a production run.

@@ -1,34 +1,32 @@
 ---
 module: shared-modules
-applies_to: any added, changed, renamed or removed file under a `modules/` directory
+applies_to: added, changed, moved or deleted modules, local callers and upgrades
+owner: Terraform module maintainers
+guideline: https://developer.hashicorp.com/terraform/language/block/module
 ---
 
-# Shared modules
+# Shared Modules
 
-`modules/` is shared: several examples call it (find the callers by searching the repository copies for the module's path in `source = "...modules/<name>"`), and the repository's CI runs them when `modules/**` changes. Read the CI workflow's `paths:` filter in the repository copy for the current list of callers instead of assuming it.
+### MOD-1 | active | blocker
 
-## Rules
+Resolve local sources relative to every calling module in the proposed tree, including callers outside the diff and CI. Compare with the merge base. Follow removed or renamed inputs, outputs and nested fields. Anchor deletions on the old side and cite every broken use. Exclude removed and fixed callers. Migration notes cannot repair invalid calls.
 
-### MOD-1
-- level: fail
-- open: no
-- flag: a module input or output the PR removes or renames, while a caller still sets or reads it. Name every caller that breaks.
-- evidence: the removed or renamed line, and one line from each broken caller.
-- fix: keep the old name for a release with a deprecation note, or change every caller in the same PR.
+Pass: All affected callers were updated or removed.
 
-### MOD-2
-- level: fail
-- open: no
-- flag: a new required variable (no default) in a module that has existing callers which do not set it.
-- evidence: the new variable's lines, and one caller that does not set it.
-- fix: give it a default, or add it to every caller in the same PR.
+Check: A deleted output is still referenced by an unchanged solution.
 
-### MOD-3
-- level: warn
-- open: no
-- flag: a change to a module's default behaviour (a changed default, a tightened match, a narrowed lookup) that existing callers will pick up with no migration note.
-- evidence: the changed line and the behaviour at the merge-base.
-- fix: add a migration note, or keep the old behaviour behind a variable.
+### MOD-2 | active | blocker
 
-## Notes
-An added optional variable with a sensible default is fine and is never a finding. When a PR changes only a module and no caller, say in the validation section which callers you searched.
+For each new required input, removed default or required nested field, list every remaining call missing it in one finding. Resolve relative paths and optional fields. Accept compatible optional additions.
+
+Pass: An optional input has a compatible default.
+
+Check: Removing the default leaves two callers without an argument.
+
+### MOD-3 | active | suggestion
+
+Include NEW-5. Compare the same inputs before and after, including overrides. Identify affected callers or versions, behavior change, action or why none is needed, and a safe plan check against existing state. Give both addresses only for moves. Use regression only for demonstrated failure without migration guidance.
+
+Pass: All callers explicitly override the changed default.
+
+Check: Users relying on the default face an unexplained upgrade impact.
