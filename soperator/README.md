@@ -364,6 +364,9 @@ Before upgrading an existing cluster:
 1. Review customer settings in `soperator-fluxcd-values` and move legacy
    `overrideValues` to the component's native chart keys. Terraform preserves
    this user-managed ConfigMap.
+   If it sets `nodeConfig.dynamic` for a NodeSet, move the value to
+   `nodeConfig.extraTemplate` as plain JSON, without the outer quotes and the
+   backslashes. The old key is ignored without an error.
 2. Inspect the child references in `flux-system`, especially
    `victoria-metrics-operator`, `vm-logs`, `slurm-cluster`,
    `opentelemetry-collector-logs`, and `soperator-notifier`. If your VMStack
@@ -388,8 +391,9 @@ Before upgrading an existing cluster:
    release created a PVC and you need its history, keep persistence enabled
    and preserve the installed storage settings.
 4. Suspend the umbrella HelmRelease in `flux-system` before publishing the new
-   chart and Terraform values. Resume it after both are in place. Terraform
-   updates the watched values ConfigMap before updating the bootstrap release.
+   chart and Terraform values. Terraform updates the watched values ConfigMap
+   before updating the bootstrap release.
+5. Resume the umbrella HelmRelease after the new chart and values are in place.
 
 ### 7. (Optional) Verify Kubernetes Setup
 
