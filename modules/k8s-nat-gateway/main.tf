@@ -146,10 +146,34 @@ resource "nebius_vpc_v1_route_table" "workers" {
   name       = "${var.name}-workers"
 }
 
+# Send IPv4 traffic through the NAT LB except link-local destinations.
+# Metadata and VPC DNS must not be forwarded to a different instance.
+locals {
+  worker_nat_destination_cidrs = toset([
+    "0.0.0.0/1",
+    "128.0.0.0/3",
+    "160.0.0.0/5",
+    "168.0.0.0/8",
+    "169.0.0.0/9",
+    "169.128.0.0/10",
+    "169.192.0.0/11",
+    "169.224.0.0/12",
+    "169.240.0.0/13",
+    "169.248.0.0/14",
+    "169.252.0.0/15",
+    "169.255.0.0/16",
+    "170.0.0.0/7",
+    "172.0.0.0/6",
+    "176.0.0.0/4",
+    "192.0.0.0/2",
+  ])
+}
+
 resource "nebius_vpc_v1_route" "workers" {
+  for_each    = local.worker_nat_destination_cidrs
   parent_id   = nebius_vpc_v1_route_table.workers.id
-  name        = "${var.name}-via-lb"
-  destination = { cidr = "0.0.0.0/0" }
+  name        = "${var.name}-via-lb-${replace(each.key, "/", "-")}"
+  destination = { cidr = each.key }
   next_hop = {
     allocation = { id = nebius_vpc_v1_allocation.load_balancer.id }
   }

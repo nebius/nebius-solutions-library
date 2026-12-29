@@ -2,7 +2,9 @@
 # NOTE: This is a module and should not be run manually or standalone
 #####################################################################
 
-Installs the External Secrets Operator into a Kubernetes cluster with Helm.
+Installs External Secrets Operator (ESO) through Terraform's Helm provider. Run
+`terraform apply` from the configuration that owns the release. Applications
+on a cluster with an existing ESO installation can reuse that release.
 
 Use this module when workloads in the cluster need to consume Kubernetes
 Secrets that are synced from an external system such as Nebius MysteryBox.
@@ -20,16 +22,10 @@ What this module does not manage:
 - Nebius MysteryBox secret creation
 - Consumer-specific secret wiring
 
-Creation boundary:
-
-- Created outside Terraform:
-  - The Nebius service account used by the MysteryBox provider
-  - The permissions that allow that service account to read MysteryBox payloads
-  - The Subject Credentials JSON for that service account
-  - The bootstrap Kubernetes Secret that stores that JSON
-- Created by this module in Terraform:
-  - The External Secrets namespace when `create_namespace = true`
-  - The External Secrets Operator Helm release and CRDs
+The calling configuration supplies the secret backend and its authentication
+prerequisites. For SecretStash, use the
+[secret sync module](../external-secret-mysterybox/README.md) to configure the
+store and synced Secret.
 
 Inputs:
 
@@ -97,43 +93,35 @@ Only the roots that opt into this provider-backed secret flow need to carry a
 MysteryBox secret ID variable. This module itself stays generic and does not
 assume any specific consumer.
 
-Bootstrap note:
+## SecretStash authentication
 
-- External Secrets still needs one bootstrap credential so it can talk to the
-  upstream secret backend.
-- For the Nebius MysteryBox provider, that bootstrap credential is a
-  Kubernetes Secret containing Nebius Subject Credentials JSON for a service
-  account with MysteryBox read access.
-- Create that bootstrap Secret out of band instead of through Terraform. If
-  Terraform creates it, the service-account credential material ends up in
-  Terraform state, which defeats the point of this pattern.
-- The current Nebius provider docs for External Secrets
-  (<https://external-secrets.io/main/provider/nebius-mysterybox/>) describe
-  only secret-backed auth for MysteryBox. That is why this bootstrap Secret
-  still exists in the process today.
+For federation, add these settings to your operator module call. ESO introduced
+SecretStash workload identity in `2.10.0`. The walkthrough uses `2.15.0` with
+its matching CRDs and turns off the controller's cluster-wide TokenRequest grant.
+If the release serves other token-based stores, grant their scoped permissions
+**before** changing the shared release. Preserve any other Helm values your release uses.
 
-Recommended order of operations for the Nebius MysteryBox path:
+```hcl
+chart_version = "2.15.0"
+install_crds  = true
+values = [yamlencode({
+  rbac = { serviceAccountTokenCreate = false }
+})]
+```
 
-Out of band before Terraform:
+In the secret sync module, set `workload_identity.token_request` to the actual
+controller namespace and ServiceAccount so ESO can request a token for the
+named reader. If another tool manages the CRDs, update them through that tool.
+[MK8s workload identity quickstart](../external-secret-mysterybox/quickstarts/workload-identity.md)
 
-1. Create the Nebius service account and grant it MysteryBox read access.
-2. Generate the Subject Credentials JSON for that service account.
-3. Create the bootstrap Kubernetes Secret containing that JSON in the target
-   namespace.
-
-Created by Terraform:
-
-4. Install `external-secrets-operator`.
-5. Ensure the target namespace exists. If Terraform will create it through
-   `external-secret-mysterybox`, apply once to create the namespace, then
-   create the bootstrap Secret out of band, and then apply again.
-6. Apply `external-secret-mysterybox` to create the `SecretStore`,
-   `ExternalSecret`, and synced target Secret.
-7. Apply the downstream consumer that references the synced Kubernetes Secret.
+The default chart version is still `2.2.0`. Credentials-based deployments can
+keep their existing release and bootstrap Secret. Create the Secret outside
+Terraform to keep the private key out of state.
+[Credentials quickstart](../external-secret-mysterybox/quickstarts/service-account-key.md)
 
 References:
 
 - External Secrets Operator getting started:
   <https://external-secrets.io/latest/introduction/getting-started/>
 - External Secrets Nebius MysteryBox provider:
-  <https://external-secrets.io/main/provider/nebius-mysterybox/>
+  <https://github.com/external-secrets/external-secrets/blob/v2.15.0/docs/provider/nebius-mysterybox.md>

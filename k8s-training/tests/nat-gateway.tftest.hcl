@@ -78,14 +78,17 @@ run "network_and_policy_wiring" {
 
   assert {
     condition = (
-      nebius_vpc_v1_route.workers.next_hop.allocation.id == nebius_vpc_v1_allocation.load_balancer.id &&
-      nebius_vpc_v1_route.workers.parent_id == nebius_vpc_v1_route_table.workers.id &&
-      nebius_vpc_v1_route.workers.destination.cidr == "0.0.0.0/0" &&
+      toset(keys(nebius_vpc_v1_route.workers)) == local.worker_nat_destination_cidrs &&
+      alltrue([for cidr, route in nebius_vpc_v1_route.workers :
+        route.next_hop.allocation.id == nebius_vpc_v1_allocation.load_balancer.id &&
+        route.parent_id == nebius_vpc_v1_route_table.workers.id &&
+        route.destination.cidr == cidr
+      ]) &&
       nebius_vpc_v1_allocation.load_balancer.ipv4_private.subnet_id == var.cluster_subnet_id &&
       nebius_vpc_v1_allocation.load_balancer.ipv4_private.cidr == "/32" &&
       output.worker_route_table_id == nebius_vpc_v1_route_table.workers.id
     )
-    error_message = "The prepared worker route must use the reserved private LB allocation and expose its route-table ID for cutover."
+    error_message = "The prepared worker routes must use the reserved private LB allocation and expose its route-table ID for cutover."
   }
 
   assert {

@@ -62,6 +62,11 @@ Deploys a Bastion instance that serves as a secure jump host for your infrastruc
 
 ### Integration
 
+[SecretStash on Managed Kubernetes](./modules/external-secret-mysterybox/README.md#architecture)
+
+Sync SecretStash payloads into Kubernetes Secrets with External Secrets Operator
+and opt-in Nebius IAM Workload Identity Federation.
+
 [Anyscale](./anyscale/README.md)
 
 Installs the Anyscale operator on Nebius AI Cloud and offers integration with Anyscale. 

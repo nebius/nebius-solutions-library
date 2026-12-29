@@ -36,9 +36,8 @@ locals {
     }
 
     version = {
-      slurm   = var.operator_version
-      mariadb = "25.10.2"
-      raw     = "2.0.0"
+      slurm = var.operator_version
+      raw   = "2.0.0"
     }
   }
 
@@ -145,8 +144,8 @@ locals {
     }
   }
 
-  # Slurm Extra attached to every worker node.
-  slurm_node_extra = "\"{ \\\"ib_pod\\\": \\\"$TOPO_SWITCH_TIER2\\\", \\\"ib_su\\\": \\\"$TOPO_SWITCH_TIER1\\\", \\\"nodeType\\\": \\\"%s\\\" }\""
+  # Template of the Slurm Extra attached to every worker node. The slurmd container replaces the variables.
+  slurm_node_extra_template = "{ \"ib_pod\": \"$TOPO_SWITCH_TIER2\", \"ib_su\": \"$TOPO_SWITCH_TIER1\", \"nodeType\": \"%s\" }"
 
   worker_nodeset_range_by_first_name = {
     for nodeset_range in var.worker_nodeset_ranges :

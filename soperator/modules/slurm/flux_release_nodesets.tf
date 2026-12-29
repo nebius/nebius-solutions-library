@@ -2,12 +2,14 @@ locals {
   # Rendered separately from the resource so the values can be asserted on at
   # plan time (a resource attribute is only readable once the resource exists).
   flux_release_rendered_nodesets = templatefile("${path.module}/templates/helm_values/flux_release_nodesets.yaml.tftpl", {
-    version          = var.operator_version
-    namespace        = "soperator"
-    release_name     = "soperator-nodesets"
-    cluster_name     = var.name
-    apparmor_profile = local.apparmor_profile
-    slurm_node_extra = local.slurm_node_extra
+    version                   = var.operator_version
+    namespace                 = "soperator"
+    release_name              = "soperator-nodesets"
+    cluster_name              = var.name
+    ubuntu_version            = var.ubuntu_version
+    cuda_version              = var.cuda_version
+    apparmor_profile          = local.apparmor_profile
+    slurm_node_extra_template = local.slurm_node_extra_template
 
     nodesets = [for i, nodeset in var.worker_nodesets : merge(nodeset, {
       name = try(local.worker_nodeset_range_by_first_name[nodeset.name].name, nodeset.name)

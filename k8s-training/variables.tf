@@ -465,6 +465,21 @@ variable "enable_prometheus" {
   default     = true
 }
 
+variable "grafana_tunnel" {
+  description = "Public Nebius Tunnel configuration for enabled Grafana installations. The tunnel is created when enabled and at least one Grafana implementation is enabled."
+  type = object({
+    enabled       = optional(bool, false)
+    chart_version = optional(string, "1.2.0")
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = trimspace(var.grafana_tunnel.chart_version) != ""
+    error_message = "grafana_tunnel.chart_version must not be empty."
+  }
+}
+
 variable "loki_access_key_id" {
   type    = string
   default = null
@@ -573,6 +588,17 @@ variable "kuberay_serve_config_v2" {
   description = "Represents the configuration that Ray Serve uses to deploy the application"
   type        = string
   default     = null
+}
+
+variable "kueue" {
+  description = "Optional Kueue installation for GPU queues."
+  type = object({
+    enabled       = optional(bool, false)
+    chart_version = optional(string)
+    namespace     = optional(string)
+    helm_values   = optional(list(string), [])
+  })
+  default = {}
 }
 
 variable "mig_strategy" {

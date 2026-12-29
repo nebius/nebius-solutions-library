@@ -5,6 +5,36 @@ locals {
     : var.target_secret_name
   )
 
+  workload_identity_namespace = try(trimspace(var.workload_identity.service_account_namespace), var.namespace)
+  credentials_secret_name     = try(trimspace(var.service_account_credentials_secret_name), "")
+  credentials_secret_key      = try(trimspace(var.service_account_credentials_secret_key), "")
+  ca_secret_name              = try(trimspace(var.ca_provider_secret_name), "")
+
+  is_cluster_store        = var.secret_store_kind == "ClusterSecretStore"
+  uses_credentials_secret = var.create_secret_store && var.workload_identity == null
+  uses_ca_secret          = var.create_secret_store && local.ca_secret_name != ""
+  cluster_store_conditions = var.cluster_store_allowed_namespaces == null ? {} : {
+    conditions = [{ namespaces = sort(tolist(var.cluster_store_allowed_namespaces)) }]
+  }
+
+  secret_store_auth = merge(
+    var.workload_identity == null ? {
+      serviceAccountCredsSecretRef = merge(
+        { name = local.credentials_secret_name, key = local.credentials_secret_key },
+        local.is_cluster_store ? { namespace = var.service_account_credentials_secret_namespace } : {}
+      )
+    } : {},
+    var.workload_identity != null ? {
+      workloadIdentity = {
+        serviceAccountRef = merge(
+          { name = trimspace(var.workload_identity.service_account_name) },
+          local.is_cluster_store ? { namespace = local.workload_identity_namespace } : {}
+        )
+        iamServiceAccountID = trimspace(var.workload_identity.iam_service_account_id)
+      }
+    } : {}
+  )
+
   secret_store_manifest = {
     apiVersion = "external-secrets.io/v1"
     kind       = var.secret_store_kind
@@ -12,33 +42,28 @@ locals {
       {
         name = var.secret_store_name
       },
-      var.secret_store_kind == "SecretStore" ? {
+      local.is_cluster_store ? {} : {
         namespace = var.namespace
-      } : {}
+      }
     )
-    spec = {
+    spec = merge(local.cluster_store_conditions, {
       provider = {
         nebiusmysterybox = merge(
           {
             apiDomain = var.api_domain
-            auth = {
-              serviceAccountCredsSecretRef = {
-                name = var.service_account_credentials_secret_name != null ? trimspace(var.service_account_credentials_secret_name) : ""
-                key  = var.service_account_credentials_secret_key != null ? trimspace(var.service_account_credentials_secret_key) : ""
-              }
-            }
+            auth      = local.secret_store_auth
           },
-          var.ca_provider_secret_name != null && trimspace(var.ca_provider_secret_name) != "" ? {
+          local.uses_ca_secret ? {
             caProvider = {
-              certSecretRef = {
-                name = trimspace(var.ca_provider_secret_name)
-                key  = trimspace(var.ca_provider_secret_key)
-              }
+              certSecretRef = merge(
+                { name = local.ca_secret_name, key = try(trimspace(var.ca_provider_secret_key), "") },
+                local.is_cluster_store ? { namespace = var.ca_provider_secret_namespace } : {}
+              )
             }
           } : {}
         )
       }
-    }
+    })
   }
 
   external_secret_manifest = {
@@ -98,18 +123,28 @@ resource "kubectl_manifest" "secret_store" {
 
   lifecycle {
     precondition {
-      condition = (
-        var.service_account_credentials_secret_name != null &&
-        trimspace(var.service_account_credentials_secret_name) != "" &&
-        var.service_account_credentials_secret_key != null &&
-        trimspace(var.service_account_credentials_secret_key) != ""
+      condition = var.workload_identity != null || (
+        local.credentials_secret_name != "" && local.credentials_secret_key != ""
       )
-      error_message = "service_account_credentials_secret_name and service_account_credentials_secret_key must be set when create_secret_store is true."
+      error_message = "service_account_credentials_secret_name and service_account_credentials_secret_key must be set when creating a store without workload_identity."
+    }
+
+    precondition {
+      condition = var.workload_identity == null || (
+        local.credentials_secret_name == "" && local.credentials_secret_key == ""
+      )
+      error_message = "Set either workload_identity or the credentials Secret inputs when creating a store."
+    }
+
+    precondition {
+      condition     = var.workload_identity == null || var.secret_store_kind == "ClusterSecretStore" || local.workload_identity_namespace == var.namespace
+      error_message = "A SecretStore's workload identity service account must be in the same namespace as the store."
     }
   }
 
   depends_on = [
     kubernetes_namespace_v1.this,
+    kubernetes_role_binding_v1.workload_identity,
   ]
 }
 

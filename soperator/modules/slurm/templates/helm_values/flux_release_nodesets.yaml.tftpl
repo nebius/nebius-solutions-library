@@ -7,8 +7,15 @@ nodesets:
   namespace: ${namespace}
   releaseName: ${release_name}
 
-  values: %{ if length(nodesets) == 0 ~}{}
+  values: %{ if length(nodesets) == 0 && ubuntu_version == null && cuda_version == null ~}{}
   %{~ else }
+    %{~ if ubuntu_version != null ~}
+    ubuntuVersion: ${jsonencode(ubuntu_version)}
+    %{~ endif ~}
+    %{~ if cuda_version != null ~}
+    cudaVersion: ${jsonencode(cuda_version)}
+    %{~ endif ~}
+    %{~ if length(nodesets) > 0 ~}
     clusterName: ${jsonencode(cluster_name)}
     nodesets:
       %{~ for i, nodeset in nodesets ~}
@@ -70,7 +77,7 @@ nodesets:
             format("ThreadsPerCore=%d", nodeset.cpu_topology.threads_per_core),
             nodeset.resources.gpus > 0 ? format("Gres=gpu:%s:%d", nodeset.gres_name, nodeset.resources.gpus) : "",
           ]))}"
-          dynamic: ${jsonencode(format(slurm_node_extra, nodeset.ephemeral_nodes ? "ephemeral" : "static"))}
+          extraTemplate: ${jsonencode(format(slurm_node_extra_template, nodeset.ephemeral_nodes ? "ephemeral" : "static"))}
           %{~ if nodeset.gres_config != null && length(nodeset.gres_config) > 0 ~}
           gresConfig:
             %{~ for gres_line in nodeset.gres_config ~}
@@ -343,4 +350,5 @@ nodesets:
               && { chmod -R a+rw /volume-mount/enroot/cache || true; }
           %{~ endif ~}
       %{~ endfor ~}
+    %{~ endif ~}
   %{~ endif ~}

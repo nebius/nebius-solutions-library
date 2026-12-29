@@ -1,0 +1,46 @@
+name: Soperator patch review
+
+on:
+  workflow_call:
+  # Fork PRs have read-only tokens. Publish their findings from the default branch.
+  workflow_run:
+    workflows: [Soperator patch policy]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name != github.repository &&
+       github.event.workflow_run.path == '.github/workflows/soperator-patch-policy.yml')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: patch-review-${{ github.event.pull_request.head.repo.full_name || github.event.workflow_run.head_repository.full_name }}-${{ github.head_ref || github.event.workflow_run.head_branch }}
+    steps:
+      - name: Checkout the review publisher
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: soperator/test/patch-validation
+
+      - name: Download review findings
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: patch-review
+          path: ${{ runner.temp }}/review
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Publish review conversation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I soperator/test/patch-validation/publish_review.py "$RUNNER_TEMP/review/patch-review.jsonl"

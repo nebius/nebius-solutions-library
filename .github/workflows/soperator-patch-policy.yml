@@ -1,0 +1,158 @@
+name: Soperator patch policy
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'soperator-release-[5-9].[0-9]+'
+      - 'soperator-release-[1-9][0-9]+.[0-9]+'
+    paths:
+      - 'soperator/**'
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: soperator-patch-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate Soperator recipe patch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      TF_IN_AUTOMATION: 'true'
+      TF_REGISTRY_DISCOVERY_RETRY: '5'
+      TF_REGISTRY_CLIENT_TIMEOUT: '60'
+
+    steps:
+      - name: Check for patch validation bypass
+        id: bypass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          bypass=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" |
+            jq -er 'any(.labels[]; .name == "skip-patch-validation") | tostring')
+          echo "enabled=$bypass" >> "$GITHUB_OUTPUT"
+          echo "PATCH_REVIEW_FILE=$RUNNER_TEMP/patch-review.jsonl" >> "$GITHUB_ENV"
+          jq -nc --argjson number "$PR_NUMBER" --argjson bypass "$bypass" \
+            --arg base "$GITHUB_BASE_REF" '{number: $number, base: $base, bypass: $bypass}' > "$RUNNER_TEMP/patch-review.jsonl"
+
+          if [[ "$bypass" == true ]]; then
+            echo 'Patch validation bypassed by the `skip-patch-validation` label.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout PR merge commit and required history
+        if: steps.bypass.outputs.enabled == 'false'
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: ${{ github.base_ref == 'main' && '1' || '0' }}
+          persist-credentials: false
+
+      - name: Select recipe baseline
+        id: baseline
+        if: steps.bypass.outputs.enabled == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          tag=
+          if [[ "$BASE_REF" != main ]]; then
+            tag=$(
+              gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+                jq -ce 'if type == "array" and length > 0 and all(.[]; type == "array")
+                  then add else error("Expected GitHub release pages") end' |
+                python3 soperator/test/patch-validation/check_patch.py baseline "$BASE_REF"
+            )
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ -z "$tag" ]]; then
+            echo "Self-validation on $BASE_REF. Checking the PR merge commit against itself." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Comparing with published recipe $tag." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up Terraform
+        if: steps.baseline.outcome == 'success'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.12.2'
+          terraform_wrapper: false
+
+      - name: Plan recipes with mocked providers and inspect input variables
+        id: plan
+        if: steps.baseline.outcome == 'success'
+        env:
+          BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
+        run: |
+          export GOBIN="$RUNNER_TEMP/recipe-bin"
+          go install github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31
+
+          export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/recipe-provider-cache"
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          fixture="$GITHUB_WORKSPACE/soperator/test/patch-validation/patch.tftest.hcl"
+
+          plan_recipe() {
+            local recipe="$1" installation="$2/soperator/installations/example"
+            local test_directory plan
+            test_directory="$(mktemp -d "$installation/patch-tests.XXXXXX")"
+            cp "$fixture" "$test_directory/patch.tftest.hcl"
+
+            terraform -chdir="$installation" init -backend=false -input=false -no-color
+            plan="$RUNNER_TEMP/recipe-$recipe.ndjson"
+            if ! terraform -chdir="$installation" test -json -verbose \
+                -test-directory="${test_directory##*/}" \
+                -filter="${test_directory##*/}/patch.tftest.hcl" > "$plan"; then
+              echo "::error::Mocked Terraform plans failed for the $recipe recipe."
+              jq -r 'select(.type == "diagnostic" and .diagnostic.severity == "error")
+                | .diagnostic | "\(.summary)\n\(.detail // "")"' "$plan"
+              exit 1
+            fi
+            "$GOBIN/terraform-config-inspect" --json "$installation" > "$RUNNER_TEMP/recipe-$recipe-inputs.json"
+          }
+
+          if [[ -n "$BASELINE_TAG" ]]; then
+            baseline="$RUNNER_TEMP/recipe-baseline"
+            mkdir -p "$baseline"
+            git archive "refs/tags/$BASELINE_TAG" soperator modules | tar -x -C "$baseline"
+            plan_recipe baseline "$baseline"
+            echo "before=baseline" >> "$GITHUB_OUTPUT"
+          else
+            echo "before=candidate" >> "$GITHUB_OUTPUT"
+          fi
+          plan_recipe candidate "$GITHUB_WORKSPACE"
+
+      - name: Compare Terraform inputs, GPU workers and Helm releases
+        if: steps.plan.outcome == 'success'
+        env:
+          BEFORE: ${{ steps.plan.outputs.before }}
+        run: |
+          python3 soperator/test/patch-validation/check_patch.py compare \
+            "$RUNNER_TEMP/recipe-$BEFORE.ndjson" "$RUNNER_TEMP/recipe-candidate.ndjson" \
+            --before-interface "$RUNNER_TEMP/recipe-$BEFORE-inputs.json" \
+            --after-interface "$RUNNER_TEMP/recipe-candidate-inputs.json"
+
+      - name: Save patch review findings
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: patch-review
+          path: ${{ runner.temp }}/patch-review.jsonl
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  review:
+    needs: validate
+    if: github.base_ref != 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/soperator-patch-review.yml

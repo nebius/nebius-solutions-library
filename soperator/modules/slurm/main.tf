@@ -164,6 +164,7 @@ resource "helm_release" "soperator_fluxcd_cm" {
       }
 
       use_preinstalled_gpu_drivers = var.use_preinstalled_gpu_drivers
+      ubuntu_version               = var.ubuntu_version
       cuda_version                 = var.cuda_version
 
       slurm_health_check_config = var.slurm_health_check_config
@@ -245,8 +246,8 @@ resource "helm_release" "soperator_fluxcd_cm" {
             )
             gpus = var.node_capacity.worker[0].gpus
           }
-          slurm_node_extra         = local.slurm_node_extra
-          sshd_config_map_ref_name = var.worker_sshd_config_map_ref_name
+          slurm_node_extra_template = local.slurm_node_extra_template
+          sshd_config_map_ref_name  = var.worker_sshd_config_map_ref_name
         }
 
         login = {

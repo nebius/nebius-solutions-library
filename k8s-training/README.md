@@ -147,6 +147,36 @@ label with the same key.
 Terraform manages the full label set. Labels set outside Terraform (for example
 with `--labels-add`) are removed on the next apply, and a label deleted from the
 configuration is removed from the resource.
+### Kueue Job queueing
+
+[Kueue](https://kueue.sigs.k8s.io/) provides Kubernetes-native Job queueing.
+It controls when Jobs may start, while Kubernetes continues to schedule their Pods.
+
+This solution defaults to Kueue 0.21.0, the minimum supported chart version.
+For Kueue 0.21, the Kueue project recommends Kubernetes 1.35 or newer.
+
+Kueue is disabled by default. Enable it in `terraform.tfvars`:
+
+```hcl
+kueue = {
+  enabled = true
+}
+```
+
+Label workload namespaces `kueue.nebius.com/managed: "true"` to enable Kueue
+admission there. The example queue includes this label.
+
+The controller prefers CPU workers and can run on a GPU worker in a GPU-only
+cluster.
+
+Terraform creates one resource flavor (`ResourceFlavor`) per GPU node group.
+When a queue uses these flavors, each group of identical GPU pods in a job must
+fit in one node group. Groups attached to an InfiniBand fabric use topology-aware
+scheduling. Groups without a fabric use ordinary GPU quota.
+
+Use the [Kueue module guide](../modules/kueue/README.md) and
+[example queue](../modules/kueue/examples/topology-aware-gpu-queue.yaml)
+to set quotas, grant namespace access and submit a Job.
 
 ### Preemptible node pricing
 
@@ -290,6 +320,10 @@ gb300 = {
 }
 ```
 
+With the default [Kueue](#kueue-job-queueing) flavors, each group of identical
+GPU pods (a *PodSet*) must fit on one rack. Two racks provide 144 GPUs in
+total, with up to 72 available to any one PodSet.
+
 Use the same syntax for larger deployments; for example, `rack_count = 6`
 creates six 18-node groups and six NVLink instance groups. Terraform generates
 stable sequential rack keys (`rack-001`, `rack-002`, and so on), so increasing
@@ -400,7 +434,16 @@ See [NVIDIA documentation for different MIG strategies](https://docs.nvidia.com/
 enable_nebius_o11y_agent = true  # Enable or disable Nebius Observability Agent deployment for metrics and logs from user workloads.
 enable_grafana           = true  # Enable or disable Grafana® solution by Nebius used together with Nebius Observability Agent
 enable_prometheus        = false # Enable or disable Prometheus and Grafana deployment for local metric storage (not using Nebius observability stack)
-enable_loki              = false # Enable or disable Loki deployment for local logs storage (not using Nebius observability stack)
+grafana_tunnel = {
+  enabled = false # Set to true to publish a public HTTPS login URL per enabled Grafana.
+}
+loki = {
+  enabled            = false
+  replication_factor = 2
+}
+```
+
+New and existing deployments use [port forwarding](#access-grafana-with-port-forwarding) by default.
 
 ### Storage configuration
 
@@ -561,16 +604,55 @@ kubectl get pods -A
 
 ## Observability
 
-Observability stack by default use Nebius Observability Agent deployment for metrics and logs storage. and Grafana® solution by Nebius.
+The default observability stack uses the Nebius Observability Agent and Grafana
+solution by Nebius. [Nebius Tunnels](https://docs.nebius.com/tunnels) is in preview.
+The Grafana tunnel is off by default, so enabling Grafana alone keeps its login page private.
+To publish a public HTTPS login URL for each Grafana you enable, set
+`grafana_tunnel = { enabled = true }` in your `.tfvars` and apply. Retrieve the URLs with
 
-To access Grafana GUI:
-```
-Nebius Web GUI > Main menu > Applications > grafana-solution-by-nebius > Endpoints + Create > Copy URL
+```bash
+terraform output -json grafana_tunnel_urls
 ```
 
-For the first login, open the endpoint and sign in as `admin` with the password
-from `terraform output -raw grafana_password`. Grafana uses this value when it
-creates the admin account in a new database.
+The output keys are `nebius` for Grafana by Nebius and `prometheus` for the
+Grafana bundled with Prometheus. If both implementations are enabled, both URLs
+use the same tunnel and agent. Both Grafana services use `ClusterIP`.
+Other recipes can publish their own HTTP services with the [Nebius Tunnel module](../modules/nebius-tunnel).
+
+**Private Kubernetes API.** You can use the Grafana tunnel when `mk8s_cluster_public_endpoint = false`. To install the agent, run Terraform from a machine that can reach the private Kubernetes API. By default, `k8s-training` uses the public API address. Configure the Kubernetes and Helm providers to use `status.control_plane.endpoints.private_endpoint` with the cluster’s CA certificate and credentials. If you use the kubectl provider for other components, point it at the private address too.
+
+If you prefer [port forwarding](#access-grafana-with-port-forwarding), run `kubectl` from a machine that can reach the private API and use a kubeconfig for that endpoint.
+
+**If tunnel installation fails.** With the default settings Terraform skips the tunnel, its IAM resources, and the agent. After opting in, a permissions error or an agent that cannot register with the Nebius edge will fail the apply. Helm waits for the agent so a successful installation means it became ready. Check project access to Tunnels and the permissions to create the tunnel IAM resources, then retry. To finish with internal Grafana access, set `grafana_tunnel = { enabled = false }`, apply again, and use port forwarding.
+
+**HTTPS and certificates.** For the generated tunnel URL, the browser verifies
+the TLS certificate served by the Nebius edge. Nebius manages DNS and the
+certificate for this hostname. Operators do not need to provision or renew the
+HTTPS certificate for the generated tunnel URL. The in-cluster agent opens a separate outbound TLS connection to the
+edge and forwards requests to the Grafana service over HTTP on port 80.
+The agent's IAM key authenticates that agent connection. Grafana authenticates
+the user. See [How Nebius Tunnels work](https://docs.nebius.com/tunnels/overview).
+
+Opening a tunnel URL does not automatically sign the user in. For the first
+login, use username `admin` and the corresponding bootstrap password:
+
+```bash
+# Grafana by Nebius
+terraform output -raw grafana_password
+
+# Grafana bundled with Prometheus
+terraform output -raw prometheus_grafana_password
+```
+
+The tunnel agent authenticates with a dedicated, least-privilege Nebius service
+account that has only the `applicationtunnel.agent` role on this tunnel. Its RSA
+private key is generated by Terraform, stored as sensitive data in Terraform
+state, and mounted into the agent through a Kubernetes Secret. This key is not a
+Grafana password. Protect the Terraform backend and access to Secrets in the
+`o11y` namespace accordingly.
+
+Grafana uses the generated password when it creates the admin account in a new
+database.
 
 To change the password on an existing installation, sign in as `admin`, open
 the user menu, and select **Change password**. Verify the new password in a
@@ -579,6 +661,29 @@ reports its generated bootstrap password. Replacing `random_password.grafana_pas
 alone changes that output without updating the release or the existing login.
 If you have lost access, use Grafana's reset procedure against the same database.
 [Grafana admin password recovery](https://grafana.com/docs/grafana/latest/administration/cli/#reset-admin-password)
+
+### Access Grafana with port forwarding
+
+To remove a previously enabled tunnel, set this in your `.tfvars` file and run `terraform apply`:
+
+```hcl
+grafana_tunnel = { enabled = false }
+```
+
+This removes any tunnel managed by this configuration and keeps the enabled
+Grafana services available inside the cluster. With your kubeconfig pointing
+to the cluster, run the command for your Grafana instance:
+
+```bash
+# Grafana by Nebius — open http://localhost:3000
+kubectl -n o11y port-forward svc/grafana-solution-by-nebius 3000:80
+
+# Prometheus Grafana — open http://localhost:3001
+kubectl -n o11y port-forward svc/grafana-and-prometheus 3001:80
+```
+
+Keep the command running while you browse and sign in with your usual Grafana
+credentials. To use both instances at once, run the commands in separate terminals.
 
 ### Output compatibility
 
