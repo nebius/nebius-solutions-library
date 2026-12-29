@@ -30,6 +30,7 @@ variable "o11y" {
   type = object({
     nebius_o11y_agent = optional(object({
       enabled                  = optional(bool, true)
+      values                   = optional(string)
       collectK8sClusterMetrics = optional(bool, false)
     })),
     grafana = optional(object({
@@ -45,6 +46,7 @@ variable "o11y" {
       enabled            = optional(bool, true)
       region             = string
       replication_factor = optional(number, 2)
+      values             = optional(string)
     })),
     prometheus = optional(object({
       enabled       = optional(bool, true)

@@ -1,0 +1,30 @@
+alloy:
+  enabled: false
+promtail:
+  enabled: false
+o11y-configs:
+  enabled: false
+sidecar:
+  rules:
+    enabled: false
+rbac:
+  namespaced: true
+loki:
+  configStorageType: Secret
+  ingester:
+    wal:
+      dir: /var/loki/wal
+  compactor:
+    retention_enabled: true
+    delete_request_store: s3
+  limits_config:
+    retention_period: 2160h
+    deletion_mode: disabled
+backend:
+  persistence:
+    whenDeleted: Retain
+    whenScaled: Retain
+write:
+  persistence:
+    whenDeleted: Retain
+    whenScaled: Retain

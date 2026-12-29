@@ -71,6 +71,8 @@ resource "nebius_applications_v1alpha1_k8s_release" "loki" {
   product_slug     = "nebius/loki"
 
   sensitive = {
+    values  = var.o11y.loki.values
+    version = var.o11y.loki.values == null ? null : sha256(var.o11y.loki.values)
     set = {
       "loki.storage.bucketPrefix" : "loki-${var.cluster_id}-${random_string.loki_unique_id[0].result}",
       "loki.storage.s3.region" : var.o11y.loki.region,
