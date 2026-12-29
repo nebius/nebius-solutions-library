@@ -36,9 +36,8 @@ locals {
     }
 
     version = {
-      slurm   = var.operator_version
-      mariadb = "26.10.2"
-      raw     = "2.0.0"
+      slurm = var.operator_version
+      raw   = "2.0.0"
     }
   }
 

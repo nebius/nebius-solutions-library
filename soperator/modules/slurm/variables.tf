@@ -912,9 +912,9 @@ variable "k8up_version" {
 }
 
 variable "mariadb_operator_version" {
-  description = "The version of the mariadb operator."
+  description = "The version of the mariadb operator. Empty uses the version of the soperator-fluxcd chart."
   type        = string
-  default     = "26.10.2"
+  default     = ""
 }
 
 variable "opentelemetry_collector_version" {
