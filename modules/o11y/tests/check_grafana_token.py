@@ -217,8 +217,10 @@ def main():
             check=True,
         )
         upgrade_calls = upgrade_log.read_text().splitlines()
-        if [line.split(":", 1)[0] for line in upgrade_calls] != ["issue", "labels", "revoke"]:
-            raise RuntimeError("Expected one legacy issue, no upgrade rotation, and one teardown revocation")
+        if [line.split(":", 1)[0] for line in upgrade_calls] != [
+            "issue", "labels", "issue", "labels", "delete", "revoke"
+        ] or "delete:static-key-2" not in upgrade_calls:
+            raise RuntimeError("Expected one identity migration and cleanup of both the scoped and legacy credentials")
 
         calls = nebius_log.read_text().splitlines()
         issue_calls = [call for call in calls if call.startswith("issue:")]
