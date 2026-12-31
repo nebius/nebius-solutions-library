@@ -97,10 +97,9 @@ resource "nebius_mk8s_v1_node_group" "gb300" {
   version          = var.k8s_version
   fixed_node_count = each.value.node_count
 
-  labels = {
-    "library-solution"                 = "k8s-training"
+  labels = merge(local.gpu_node_labels, {
     "nebius.com/nvlink-instance-group" = nebius_compute_v1_nvl_instance_group.gb300[each.key].id
-  }
+  })
 
   strategy = var.node_group_strategy
 

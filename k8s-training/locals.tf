@@ -1,4 +1,9 @@
 locals {
+  # User-supplied labels are merged first so the library's own labels win.
+  cluster_labels  = merge(var.cluster_labels, { "library-solution" = "k8s-training" })
+  cpu_node_labels = merge(var.cpu_nodes_labels, { "library-solution" = "k8s-training" })
+  gpu_node_labels = merge(var.gpu_nodes_labels, { "library-solution" = "k8s-training" })
+
   release-suffix = random_string.random.result
   ssh_public_key = var.ssh_public_key.key != null ? var.ssh_public_key.key : (
   fileexists(var.ssh_public_key.path) ? file(var.ssh_public_key.path) : null)

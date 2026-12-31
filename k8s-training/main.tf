@@ -1,6 +1,7 @@
 resource "nebius_mk8s_v1_cluster" "k8s-cluster" {
   parent_id = var.parent_id
   name      = var.cluster_name
+  labels    = local.cluster_labels
   control_plane = {
     endpoints = {
       public_endpoint = var.mk8s_cluster_public_endpoint ? {} : null
@@ -100,11 +101,9 @@ resource "nebius_mk8s_v1_node_group" "cpu-only" {
 
   parent_id = nebius_mk8s_v1_cluster.k8s-cluster.id
   name      = "${var.cluster_name}-ng-cpu"
-  labels = {
-    "library-solution" : "k8s-training",
-  }
-  version  = var.k8s_version
-  strategy = var.node_group_strategy
+  labels    = local.cpu_node_labels
+  version   = var.k8s_version
+  strategy  = var.node_group_strategy
   template = {
     boot_disk = {
       size_gibibytes = var.cpu_disk_size
@@ -208,11 +207,9 @@ resource "nebius_mk8s_v1_node_group" "gpu" {
 
   parent_id = nebius_mk8s_v1_cluster.k8s-cluster.id
   name      = "${var.cluster_name}-ng-gpu-${count.index}"
-  labels = {
-    "library-solution" : "k8s-training",
-  }
-  version  = var.k8s_version
-  strategy = var.node_group_strategy
+  labels    = local.gpu_node_labels
+  version   = var.k8s_version
+  strategy  = var.node_group_strategy
   template = {
     metadata = {
       labels = var.mig_parted_config != null ? {

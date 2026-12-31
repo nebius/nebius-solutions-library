@@ -127,6 +127,26 @@ enabled. The Marketplace application supplies discovery in either case.
 
 For nodes without preinstalled drivers, the recipe uses GPU Operator instead.
 
+### Custom resource labels
+
+Add custom Nebius resource labels to the MK8s cluster
+and its node groups. They are useful for ownership and filtering with the
+Nebius CLI. The labels are set on the cluster and node group resources, not on
+the underlying compute instances.
+
+```hcl
+cluster_labels   = { team = "ml-platform", env = "dev" }
+cpu_nodes_labels = { node-type = "cpu" }
+gpu_nodes_labels = { node-type = "gpu" } # also applies to GB300 node groups
+```
+
+The recipe's own `library-solution = k8s-training` label (and the GB300
+`nebius.com/nvlink-instance-group` label) always takes precedence over a custom
+label with the same key.
+
+Terraform manages the full label set. Labels set outside Terraform (for example
+with `--labels-add`) are removed on the next apply, and a label deleted from the
+configuration is removed from the resource.
 ### Kueue Job queueing
 
 [Kueue](https://kueue.sigs.k8s.io/) provides Kubernetes-native Job queueing.
