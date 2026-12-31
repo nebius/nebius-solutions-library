@@ -58,3 +58,12 @@ run "test_mode_k8s_training_apply" {
     error_message = "Both Kueue Pod webhooks must fail closed only in opted-in namespaces."
   }
 }
+
+run "deploy_ray_on_existing_cluster" {
+  command = apply
+
+  variables {
+    test_mode              = false
+    enable_kuberay_cluster = true
+  }
+}
