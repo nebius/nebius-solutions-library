@@ -4,6 +4,12 @@
 preset   = "8gpu-192vcpu-2768gb"
 platform = "gpu-b300-sxm"
 
+# Optional: initialize the boot disk from a project-local snapshot.
+# Leave boot_image_family unset (comment it out if configured).
+# Match the snapshot's OS/CPU architecture and GPU drivers to the platform/preset.
+# boot_disk_snapshot_id = "computedisksnapshot-..."
+# boot_disk_size_gb     = 500 # Must be at least the snapshot's logical disk size.
+
 users = [
   {
     user_name    = "ubuntu",

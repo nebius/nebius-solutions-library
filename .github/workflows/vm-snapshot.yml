@@ -1,0 +1,39 @@
+name: VM snapshot checks
+
+on:
+  pull_request:
+    paths:
+      - 'modules/instance/**'
+      - 'modules/cloud-init/**'
+      - 'vm-instance/**'
+      - '.github/workflows/vm-snapshot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        provider: ['0.6.59', 'latest']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '1.11.4'
+          terraform_wrapper: false
+      - name: Select minimum provider version
+        if: matrix.provider != 'latest'
+        env:
+          PROVIDER_VERSION: ${{ matrix.provider }}
+        run: |
+          printf 'terraform {\n  required_providers {\n    nebius = {\n      source = "nebius/nebius"\n      version = "= %s"\n    }\n  }\n}\n' "$PROVIDER_VERSION" > vm-instance/provider_override.tf
+      - name: Initialize without a backend
+        run: terraform -chdir=vm-instance init -backend=false -input=false
+      - name: Validate configuration
+        run: terraform -chdir=vm-instance validate
+      - name: Plan snapshot scenarios with mocked providers
+        run: terraform -chdir=vm-instance test -filter=tests/snapshot.tftest.hcl
