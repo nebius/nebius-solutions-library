@@ -89,6 +89,33 @@ check_nebius_auth() {
     return 1
 }
 
+resolve_vpc_subnet() (
+    local project_id=$1 nebius_path=$2
+    local default_json network_json subnet_json create_exit
+
+    network_json=$("$nebius_path" vpc v1 network list --parent-id "$project_id" --all --format json) || exit $?
+    subnet_json=$("$nebius_path" vpc v1 subnet list --parent-id "$project_id" --all --format json) || exit $?
+    default_json=$(jq -c --argjson networks "$network_json" '
+        def candidates:
+          (.items? // . // [])
+          | map(select(.status.default == true or ((.metadata.name // "") | startswith("default"))))
+          | sort_by(.status.default != true);
+        candidates as $subnets
+        | first(($networks | candidates[]) as $network
+            | $subnets[] | select(.spec.network_id == $network.metadata.id)
+            | {network: $network, subnet: .})' <<< "$subnet_json") || exit $?
+
+    if [[ -z "$default_json" ]]; then
+        "$nebius_path" vpc v1 network create-default --name default-network --parent-id "$project_id" >/dev/null || {
+            create_exit=$?
+            [ "$create_exit" -eq 14 ] || exit "$create_exit" # ALREADY_EXISTS
+        }
+        default_json=$("$nebius_path" vpc v1 network get-default --parent-id "$project_id" --format json) || exit $?
+    fi
+
+    printf '%s\n' "$default_json"
+)
+
 # Main initialization
 main() {
     # Step 1: Check Nebius CLI
@@ -192,15 +219,14 @@ main() {
     echo ""
     echo -e "${BLUE}Step 5: Discovering default network and subnet${NC}"
 
-    local network_json subnet_json
-    network_json=$("$nebius_path" vpc v1 network list --parent-id "$NEBIUS_PROJECT_ID" --format json 2>/dev/null)
-
+    local default_json
     local network_id network_name subnet_id subnet_name
 
-    if [[ -n "$network_json" ]]; then
-        network_id=$(echo "$network_json" | jq -r '(.items // .) | map(select(.metadata.name | startswith("default"))) | .[0].metadata.id // empty' 2>/dev/null)
-        network_name=$(echo "$network_json" | jq -r '(.items // .) | map(select(.metadata.name | startswith("default"))) | .[0].metadata.name // empty' 2>/dev/null)
-    fi
+    default_json=$(resolve_vpc_subnet "$NEBIUS_PROJECT_ID" "$nebius_path") || return $?
+    network_name=$(jq -r '.network.metadata.name // empty' <<< "$default_json") || return $?
+    network_id=$(jq -r '.network.metadata.id // empty' <<< "$default_json") || return $?
+    subnet_name=$(jq -r '.subnet.metadata.name // empty' <<< "$default_json") || return $?
+    subnet_id=$(jq -r '.subnet.metadata.id // empty' <<< "$default_json") || return $?
 
     if [[ -z "$network_id" ]]; then
         echo -e "${RED}[ERROR]${NC} No default network found in project $NEBIUS_PROJECT_ID"
@@ -209,13 +235,6 @@ main() {
     fi
 
     echo -e "${GREEN}[✓]${NC} Found network: $network_name ($network_id)"
-
-    subnet_json=$("$nebius_path" vpc v1 subnet list --parent-id "$NEBIUS_PROJECT_ID" --format json 2>/dev/null)
-
-    if [[ -n "$subnet_json" ]]; then
-        subnet_id=$(echo "$subnet_json" | jq -r '(.items // .) | map(select(.metadata.name | startswith("default"))) | .[0].metadata.id // empty' 2>/dev/null)
-        subnet_name=$(echo "$subnet_json" | jq -r '(.items // .) | map(select(.metadata.name | startswith("default"))) | .[0].metadata.name // empty' 2>/dev/null)
-    fi
 
     if [[ -z "$subnet_id" ]]; then
         echo -e "${RED}[ERROR]${NC} No default subnet found in project $NEBIUS_PROJECT_ID"

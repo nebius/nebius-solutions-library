@@ -35,7 +35,12 @@ This will:
 2. Verify authentication status
 3. Prompt for tenant ID
 4. Let you choose to use an existing project OR create a new one
-5. Set environment variables for Terraform
+5. Find the project's default network and subnet, creating the default network
+   (named `default-network`) if the project has none
+6. Set environment variables for Terraform
+
+Creating the default network requires Nebius CLI 0.12.301 or later. Run
+`nebius update` if `nebius version` reports an older release.
 
 #### Project Options
 

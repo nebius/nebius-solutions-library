@@ -15,7 +15,7 @@ This Terraform configuration script provisions cloud instances with specific har
 - Install Terraform **1.9.0 or newer**. Both `vm-instance` and `modules/instance`
   require cross-variable validation: `enable_local_disks` is validated against
   `platform` and `preset`. This minimum applies even when local disks are disabled.
-- Install [Nebius CLI](https://docs.nebius.com/cli/install/).
+- Install [Nebius CLI](https://docs.nebius.com/cli/install/) 0.12.301 or later.
 - Add environment variables for Terraform authentication in Nebuis Cloud.
 
 
@@ -27,7 +27,7 @@ cp terraform.tfvars.example terraform.tfvars
 
 Your local `terraform.tfvars` is ignored by Git. Then run `source ./.envrc.sh` if you use bash, or `source ./.envrc.zsh` if you use zsh.
 
-These scripts export the Terraform variables used by this module, create the Object Storage bucket used for Terraform state, and let you select the tenant and project where you want to deploy.
+These scripts export the Terraform variables used by this module, create the Object Storage bucket used for Terraform state, and let you select the tenant and project where you want to deploy. If the selected project has no subnet, they also create the project's default network (named `default-network`, with its subnet, IP pools and route table) and use its subnet.
 
 If you want to configure S3 credentials for bucket mounting outside of Terraform, use `source ./s3_keys.sh`.
 

@@ -36,6 +36,11 @@ Load variables:
 source ./environment.sh
 ```
 
+If either project has no subnet, `environment.sh` creates that project's default
+network (named `default-network`, with its subnet, IP pools and route table) and
+uses its subnet. This can create resources in both projects. It requires Nebius
+CLI 0.12.301 or later; run `nebius update` if your version is older.
+
 ---
 
 ## 2) Deploy Terraform infrastructure

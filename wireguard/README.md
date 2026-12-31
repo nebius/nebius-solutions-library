@@ -27,6 +27,11 @@ terraform plan
 terraform apply
 ```
 
+If the project has no subnet, `environment.sh` creates the project's default
+network (named `default-network`, with its subnet, IP pools and route table)
+and uses its subnet. This requires Nebius CLI 0.12.301 or later; run
+`nebius update` if your version is older.
+
 ## Updating an existing checkout
 
 The tracked `terraform.tfvars` has been renamed to `terraform.tfvars.example`.

@@ -48,26 +48,22 @@ unset NEBIUS_IAM_TOKEN
 export NEBIUS_IAM_TOKEN=$(nebius iam get-access-token)
 
 # VPC subnet: honor an explicit ID, otherwise prefer subnets in default* networks.
-if [ -n "${NEBIUS_VPC_SUBNET_ID:-}" ]; then
-  echo "Using configured subnet: ${NEBIUS_VPC_SUBNET_ID}"
-else
-  if ! K8S_VPC_NETWORKS_JSON=$(nebius vpc network list \
-    --parent-id "${NEBIUS_PROJECT_ID}" --all --format json); then
-    echo "Error: failed to list networks in project ${NEBIUS_PROJECT_ID}" >&2
-    return 1
+resolve_vpc_subnet() (
+  local project_id=$1 network_json subnet_json json subnet_id create_exit
+  if ! network_json=$(nebius vpc network list --parent-id "$project_id" --all --format json); then
+    echo "Error: failed to list networks in project ${project_id}" >&2
+    exit 1
   fi
-  if ! K8S_VPC_SUBNETS_JSON=$(nebius vpc subnet list \
-    --parent-id "${NEBIUS_PROJECT_ID}" --all --format json); then
-    echo "Error: failed to list subnets in project ${NEBIUS_PROJECT_ID}" >&2
-    return 1
+  if ! subnet_json=$(nebius vpc subnet list --parent-id "$project_id" --all --format json); then
+    echo "Error: failed to list subnets in project ${project_id}" >&2
+    exit 1
   fi
 
   # Accept list envelopes and arrays. Prefer a default* subnet in a default*
   # network, then any subnet in those networks, then the first project subnet.
-  if ! NEBIUS_VPC_SUBNET_ID=$(jq -rs --argjson NETWORKS "${K8S_VPC_NETWORKS_JSON}" '
+  if ! subnet_id=$(jq -Rrs --argjson NETWORKS "$network_json" '
     def items: if type == "array" then . else (.items // []) end;
-    # Reject empty responses and JSON streams before selecting a single subnet.
-    if length == 1 then .[0] else error("expected one subnet list response") end
+    fromjson
     | ($NETWORKS | items
       | map(select((.metadata.name // "") | startswith("default"))
         | .metadata.id // empty)) as $default_network_ids
@@ -77,17 +73,33 @@ else
     | (($network_subnets
         | map(select((.metadata.name // "") | startswith("default"))) | .[0])
       // $network_subnets[0] // $subnets[0])
-    | .metadata.id // empty' <<< "${K8S_VPC_SUBNETS_JSON}"); then
-    echo "Error: failed to parse VPC network/subnet responses in project ${NEBIUS_PROJECT_ID}" >&2
-    return 1
+    | .metadata.id // empty' <<< "$subnet_json"); then
+    echo "Error: failed to parse VPC network/subnet responses in project ${project_id}" >&2
+    exit 1
   fi
-  if [ -z "${NEBIUS_VPC_SUBNET_ID}" ]; then
-    echo "Error: no subnet found in project ${NEBIUS_PROJECT_ID}; create one or set NEBIUS_VPC_SUBNET_ID" >&2
-    return 1
+  if [ -z "$subnet_id" ]; then
+    subnet_id=$(
+      nebius vpc v1 network create-default --name default-network --parent-id "$project_id" >/dev/null || {
+        create_exit=$?
+        [ "$create_exit" -eq 14 ] || exit "$create_exit" # ALREADY_EXISTS
+      }
+      json=$(nebius vpc v1 network get-default --parent-id "$project_id" --format json) || exit $?
+      jq -er '.subnet.metadata.id // empty' <<< "$json"
+    ) || {
+      create_exit=$?
+      echo "Error: no subnet found in project ${project_id}; create one or set NEBIUS_VPC_SUBNET_ID" >&2
+      exit "$create_exit"
+    }
   fi
+  printf '%s\n' "$subnet_id"
+)
+if [ -n "${NEBIUS_VPC_SUBNET_ID:-}" ]; then
+  echo "Using configured subnet: ${NEBIUS_VPC_SUBNET_ID}"
+else
+  NEBIUS_VPC_SUBNET_ID=$(resolve_vpc_subnet "$NEBIUS_PROJECT_ID") || return $?
   echo "Using discovered subnet: ${NEBIUS_VPC_SUBNET_ID}"
-  unset K8S_VPC_NETWORKS_JSON K8S_VPC_SUBNETS_JSON
 fi
+unset -f resolve_vpc_subnet
 export NEBIUS_VPC_SUBNET_ID
 
 # Object Storage Bucket
