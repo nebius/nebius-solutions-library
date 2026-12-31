@@ -1,0 +1,30 @@
+#cloud-config
+users:
+  - name: ${jsonencode(ssh_user_name)}
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ${jsonencode(ssh_public_key)}
+
+write_files:
+  ${indent(2, yamlencode(nat_files))}
+  - path: /etc/systemd/system/nebius-custom-nat-gateway.service
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Unit]
+      Description=Configure Nebius custom NAT gateway
+      Wants=network-online.target
+      After=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/lib/nebius-nat-gateway/setup.sh
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable --now nebius-custom-nat-gateway.service
