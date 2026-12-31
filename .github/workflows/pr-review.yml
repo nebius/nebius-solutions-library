@@ -1,0 +1,143 @@
+name: PR review automation
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  REPO: ${{ github.repository }}
+  PR: ${{ github.event.pull_request.number }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  review:
+    if: github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: pr-review
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      artifact: validated-review-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: gate
+        run: python3 .github/pr-review/gate.py
+
+      - id: scanner
+        if: steps.gate.outputs.decision == 'review'
+        run: bash .github/pr-review/install-scanner.sh
+
+      - id: collect
+        if: steps.gate.outputs.decision == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/pr-review/collect.sh
+
+      - id: install
+        if: steps.gate.outputs.decision == 'review'
+        run: npm install -g @anthropic-ai/claude-code@2.1.340
+
+      - id: model
+        if: steps.gate.outputs.decision == 'review'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_API_KEY }}
+          ANTHROPIC_BASE_URL: https://aigw.nebius.it/anthropic/solutions-library-code-review
+        run: python3 .github/pr-review/review.py
+
+      - id: verify
+        if: steps.model.outcome == 'success'
+        env:
+          LEAK_CHECK_VALUE: ${{ secrets.PR_REVIEW_API_KEY }}
+        run: python3 .github/pr-review/verify.py
+
+      - id: handoff
+        if: steps.verify.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: validated-review-${{ github.run_attempt }}
+          path: .review/out/result.json
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Record skip or failure
+        if: always() && steps.handoff.outcome != 'success'
+        env:
+          RUN_STATUS: ${{ steps.collect.outputs.stale == 'true' && 'stale' || steps.gate.outputs.decision == 'skip' && 'skipped' || 'failed' }}
+          RUN_REASON: ${{ steps.collect.outputs.stale == 'true' && 'head_changed' || steps.gate.outputs.decision == 'skip' && steps.gate.outputs.reason || '' }}
+          RUN_STAGE: >-
+            ${{ steps.gate.outputs.decision != 'review' && 'gate' ||
+                steps.scanner.outcome != 'success' && 'scanner' ||
+                steps.collect.outcome != 'success' && 'collect' ||
+                steps.install.outcome != 'success' && 'install' ||
+                steps.model.outcome != 'success' && 'model' ||
+                steps.verify.outcome != 'success' && 'verify' || 'handoff' }}
+        run: python3 .github/pr-review/record.py
+
+      - if: always() && steps.handoff.outcome != 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-review-record-${{ env.PR }}-${{ github.run_attempt }}
+          path: .review/record.json
+          include-hidden-files: true
+          retention-days: 90
+
+  publish:
+    needs: review
+    if: needs.review.outputs.decision == 'review' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - id: scanner
+        run: bash .github/pr-review/install-scanner.sh
+
+      - id: download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.review.outputs.artifact }}
+          path: .review
+
+      - id: post
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/pr-review/post.py
+
+      - if: always()
+        env:
+          RUN_STATUS: ${{ steps.post.outputs.status }}
+          RUN_REASON: ${{ steps.post.outputs.reason }}
+          RUN_STAGE: ${{ steps.scanner.outcome != 'success' && 'scanner' || steps.download.outcome != 'success' && 'download' || 'publish' }}
+          COMMENT_ID: ${{ steps.post.outputs.comment_id }}
+          SUMMARY: ${{ steps.post.outputs.summary }}
+        run: python3 .github/pr-review/record.py
+
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-review-record-${{ env.PR }}-${{ github.run_attempt }}
+          path: .review/record.json
+          include-hidden-files: true
+          retention-days: 90
